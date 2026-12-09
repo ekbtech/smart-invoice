@@ -33,7 +33,7 @@ import { downloadCsv, downloadPdf } from "./lib/download";
 import type { AppSettings, Customer, DeliveryNote, DeliveryNoteInput, Invoice, InvoiceStatus, Payment, Product, Quotation, View } from "./types";
 import { formatDate, formatMoney, getInvoiceNumber, getInvoiceStatus, makeId, readStorage } from "./utils";
 
-type Dialog = "invoice" | "customer" | "product" | "payment" | "detail" | "delivery-note" | "quotation" | "workspace" | "add-business" | null;
+type Dialog = "invoice" | "customer" | "product" | "service" | "payment" | "detail" | "delivery-note" | "quotation" | "workspace" | "add-business" | null;
 type StatusFilter = "All" | InvoiceStatus;
 type AppMode = "checking" | "auth" | "demo" | "server" | "unavailable";
 
@@ -454,6 +454,30 @@ function App() {
     if (next !== view) showInvoiceLoading(`Opening ${next.toLowerCase()}…`);
     setView(next);
     setSearch("");
+    setSidebarOpen(false);
+  }
+
+  function openQuickForm(next: View) {
+    if (next === "Create Invoice") {
+      openCreateInvoice();
+      setSidebarOpen(false);
+      return;
+    }
+    if (next === "Add Customer") {
+      setCustomerToEdit(null);
+      setDialog("customer");
+    } else if (next === "Add Product") {
+      setProductToEdit(null);
+      setDialog("product");
+    } else if (next === "Add Service") {
+      setProductToEdit(null);
+      setDialog("service");
+    } else if (next === "Record Payment") {
+      setDialog("payment");
+    } else {
+      navigate(next);
+      return;
+    }
     setSidebarOpen(false);
   }
 
@@ -922,6 +946,7 @@ function App() {
             .map((item) => {
               const children = submenuNavigation[item.label];
               const expanded = expandedMenu === item.label;
+              const submenuId = `nav-submenu-${item.label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
               return <div className="nav-group" key={item.label}>
                 <NavButton item={{ ...item, displayLabel: ({
                   Invoices: "Invoice Management",
@@ -931,19 +956,23 @@ function App() {
                   "Smart tools": "AI Smart Tools",
                   "Subscription plan": "Subscription Plan",
                   Settings: "System Settings",
-                } as Partial<Record<View, string>>)[item.label] }} active={view === item.label || Boolean(children?.some((child) => child.view === view)) || (item.label === "Invoices" && ["Proformas", "Quotations", "Recurring", "Adjustments"].includes(view)) || (item.label === "Invoice Designer" && dialog === "invoice")} hasChildren={Boolean(children)} expanded={expanded} onClick={() => {
+                } as Partial<Record<View, string>>)[item.label] }} active={view === item.label || Boolean(children?.some((child) => child.view === view)) || (item.label === "Invoices" && ["Proformas", "Quotations", "Recurring", "Adjustments"].includes(view)) || (item.label === "Invoice Designer" && dialog === "invoice")} hasChildren={Boolean(children)} submenuId={submenuId} expanded={expanded} onClick={() => {
                   if (children) {
                     setExpandedMenu(expanded ? null : item.label);
                     if (view !== item.label) navigate(item.label, true);
                   } else if (item.label === "Invoice Designer") openCreateInvoice();
                   else navigate(item.label);
                 }} badge={item.label === "Invoices" && invoiceStats.overdue > 0 ? String(invoiceStats.overdue) : undefined} />
-                {expanded && children?.map((child) => {
-                  const Icon = child.icon;
-                  return <button className={`nav-item nav-subitem ${view === child.view ? "nav-subitem-active" : ""}`} key={child.label} title={child.label} onClick={() => child.view === "Create Invoice" ? openCreateInvoice() : navigate(child.view)}>
-                    <Icon size={16} strokeWidth={1.8} /><span>{child.label}</span>
-                  </button>;
-                })}
+                {children && <div id={submenuId} className={`nav-submenu-clip${expanded ? " is-expanded" : ""}`} aria-hidden={!expanded} inert={!expanded}>
+                  <div className="nav-submenu">
+                    {children.map((child) => {
+                      const Icon = child.icon;
+                      return <button type="button" className={`nav-item nav-subitem ${view === child.view ? "nav-subitem-active" : ""}`} key={child.label} title={child.label} onClick={() => openQuickForm(child.view)}>
+                        <Icon size={16} strokeWidth={1.8} /><span>{child.label}</span>
+                      </button>;
+                    })}
+                  </div>
+                </div>}
               </div>;
             })}
         </nav>
@@ -984,8 +1013,8 @@ function App() {
         <div className="content-area">
           {view === "Dashboard" && <Dashboard
             settings={settings} invoices={invoices} payments={payments} invoiceStats={invoiceStats} userName={session?.user.fullName ?? "Evans"}
-            onNewInvoice={openCreateInvoice} onNewCustomer={() => navigate("Add Customer")}
-            onNewProduct={() => navigate("Add Product")} onNewPayment={() => navigate("Record Payment")}
+            onNewInvoice={openCreateInvoice} onNewCustomer={() => openQuickForm("Add Customer")}
+            onNewProduct={() => openQuickForm("Add Product")} onNewPayment={() => openQuickForm("Record Payment")}
             onViewInvoices={() => navigate("Invoices")} onOpenInvoice={openInvoice} onViewPayments={() => navigate("Payments")}
           />}
           {view === "Create Invoice" && <InvoiceDialog
@@ -1022,7 +1051,7 @@ function App() {
             customers={filteredCustomers.map((customer) => ({ ...customer, invoiceCount: invoices.filter((invoice) => invoice.customerId === customer.id).length }))}
             totalCount={customers.length}
             search={search}
-            onNew={() => navigate("Add Customer")}
+            onNew={() => openQuickForm("Add Customer")}
             onEdit={(customer) => {
               setCustomerToEdit(customer);
               setExpandedMenu("Customers");
@@ -1046,7 +1075,7 @@ function App() {
             totalCount={products.filter((product) => (product.kind ?? "product") === "product").length}
             currency={settings.currency}
             search={search}
-            onNew={() => navigate("Add Product")}
+            onNew={() => openQuickForm("Add Product")}
             itemKind="product"
             onEdit={(product) => { setProductToEdit(product); setDialog("product"); }}
             onArchive={(product) => void archiveProduct(product)}
@@ -1057,15 +1086,15 @@ function App() {
             totalCount={products.filter((product) => product.kind === "service").length}
             currency={settings.currency}
             search={search}
-            onNew={() => navigate("Add Service")}
+            onNew={() => openQuickForm("Add Service")}
             itemKind="service"
             onEdit={(product) => { setProductToEdit(product); setDialog("product"); }}
             onArchive={(product) => void archiveProduct(product)}
           />}
           {view === "Add Service" && <RecordDialog key="service-page" kind="service" page onClose={() => navigate("Services")} onSave={(product) => void saveProduct(product, true)} />}
-          {view === "Categories" && <CatalogCategoriesPage products={products} onAdd={() => navigate("Add Product")} />}
-          {view === "Units of Measure" && <UnitsOfMeasurePage products={products} onAdd={() => navigate("Add Product")} />}
-          {(view === "Payments" || view === "All Payments") && <PaymentsPage payments={filteredPayments} totalCount={payments.length} currency={settings.currency} search={search} onNew={() => navigate("Record Payment")} onOpenInvoice={(payment) => {
+          {view === "Categories" && <CatalogCategoriesPage products={products} onAdd={() => openQuickForm("Add Product")} />}
+          {view === "Units of Measure" && <UnitsOfMeasurePage products={products} onAdd={() => openQuickForm("Add Product")} />}
+          {(view === "Payments" || view === "All Payments") && <PaymentsPage payments={filteredPayments} totalCount={payments.length} currency={settings.currency} search={search} onNew={() => openQuickForm("Record Payment")} onOpenInvoice={(payment) => {
             const invoice = invoices.find((entry) => entry.id === payment.invoiceId);
             if (invoice) openInvoice(invoice);
           }} title={view === "All Payments" ? "All payments" : "Payment history"} />}
@@ -1107,9 +1136,9 @@ function App() {
 
       {dialog === "invoice" && <InvoiceDialog key={`${invoiceDialogSource?.id ?? "new"}-${isEditingInvoice}`} customers={customers} products={products} settings={settings} initialInvoice={invoiceDialogSource} isEditing={isEditingInvoice} currency={settings.currency} taxRateBps={settings.taxRateBps} invoiceNumber={isEditingInvoice && invoiceDialogSource ? invoiceDialogSource.number : mode === "server" ? "Assigned when saved" : getInvoiceNumber(invoices)} serverMode={mode === "server"} onClose={() => { setDialog(null); setInvoiceDialogSource(null); setIsEditingInvoice(false); }} onManageBranding={() => { setDialog(null); setInvoiceDialogSource(null); setIsEditingInvoice(false); navigate("Settings"); }} onSave={saveInvoice} />}
       {dialog === "customer" && <RecordDialog kind="customer" onClose={() => { setDialog(null); setCustomerToEdit(null); }} onSave={saveCustomer} />}
-      {dialog === "product" && <RecordDialog
-        key={productToEdit?.id ?? "new-product"}
-        kind={productToEdit?.kind === "service" ? "service" : "product"}
+      {(dialog === "product" || dialog === "service") && <RecordDialog
+        key={productToEdit?.id ?? `new-${dialog}`}
+        kind={productToEdit?.kind === "service" || dialog === "service" ? "service" : "product"}
         initialProduct={productToEdit ?? undefined}
         onClose={() => { setDialog(null); setProductToEdit(null); }}
         onSave={saveProduct}
@@ -1125,10 +1154,10 @@ function App() {
   );
 }
 
-function NavButton({ item, active, onClick, badge, hasChildren = false, expanded = false }: { item: { label: View; icon: typeof LayoutDashboard; displayLabel?: string }; active: boolean; onClick: () => void; badge?: string; hasChildren?: boolean; expanded?: boolean }) {
+function NavButton({ item, active, onClick, badge, hasChildren = false, submenuId, expanded = false }: { item: { label: View; icon: typeof LayoutDashboard; displayLabel?: string }; active: boolean; onClick: () => void; badge?: string; hasChildren?: boolean; submenuId?: string; expanded?: boolean }) {
   const Icon = item.icon;
   const label = item.displayLabel ?? item.label;
-  return <button className={`nav-item ${active ? "nav-item-active" : ""}`} onClick={onClick} title={label} aria-expanded={hasChildren ? expanded : undefined}><Icon size={18} strokeWidth={1.8} /><span>{label}</span>{badge && <small>{badge}</small>}{hasChildren && <ChevronDown className={`nav-expand-icon ${expanded ? "nav-expand-open" : ""}`} size={14} />}</button>;
+  return <button className={`nav-item ${active ? "nav-item-active" : ""}`} onClick={onClick} title={label} aria-expanded={hasChildren ? expanded : undefined} aria-controls={hasChildren ? submenuId : undefined}><Icon size={18} strokeWidth={1.8} /><span>{label}</span>{badge && <small>{badge}</small>}{hasChildren && <ChevronDown className={`nav-expand-icon ${expanded ? "nav-expand-open" : ""}`} size={14} />}</button>;
 }
 
 function DemoSubscriptionPanel({ onSignIn }: { onSignIn: () => void }) {
