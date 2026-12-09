@@ -20,6 +20,7 @@ export const businessUserSchema = z.object({
 export const loginSchema = z.object({
   email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
   password: z.string().min(1).max(128),
+  rememberMe: z.boolean().optional().default(false),
 });
 
 export const customerSchema = z.object({
@@ -73,9 +74,21 @@ const invoiceItemSchema = z.object({
   taxRateBps: z.number().int().min(0).max(10000).optional(),
 });
 
+export const invoiceDesignConfigSchema = z.object({
+  primaryColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  footerNote: z.string().trim().max(500).optional(),
+  layout: z.enum(["classic", "centered", "compact", "modern"]).optional(),
+  backgroundColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  tableHeaderColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  totalColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  shape: z.enum(["none", "top-rule", "corner"]).optional(),
+  showLogo: z.boolean().optional(),
+});
+
 export const createInvoiceSchema = z.object({
   customerId: z.string().uuid(),
   templateId: z.string().uuid().nullable().optional(),
+  templateConfig: invoiceDesignConfigSchema.nullable().optional(),
   issueDate: z.string().date().optional(),
   dueDate: z.string().date(),
   currency: z.string().regex(/^[A-Z]{3}$/).optional(),

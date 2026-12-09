@@ -1,4 +1,4 @@
-import type { AppSettings, Customer, Invoice, Payment, Product, Quotation } from "../types";
+import type { AppSettings, Customer, Invoice, InvoicePhoto, Payment, Product, Quotation } from "../types";
 
 export type BusinessMembership = {
   id: string;
@@ -68,7 +68,8 @@ type ApiProduct = {
 };
 
 type ApiInvoiceItem = {
-  id: string; description: string; quantity: number; unitPriceCents: number; lineTotalCents?: number;
+  id: string; description: string; quantity: number; unitPriceCents: number; discountCents?: number;
+  taxRateBps?: number | null; lineTotalCents?: number;
 };
 
 type ApiInvoice = {
@@ -77,7 +78,7 @@ type ApiInvoice = {
   taxCents: number; totalCents: number; amountPaidCents: number; discountCents: number; currency: string;
   creditedCents: number; notes: string; status: string;
   templateId?: string | null; templateName?: string | null;
-  templateConfig?: { primaryColor?: string; footerNote?: string } | null;
+  templateConfig?: Invoice["templateConfig"];
   deliveryNoteId?: string | null; deliveryNoteNumber?: string | null;
 };
 
@@ -91,6 +92,8 @@ type ApiBusinessSettings = {
   currency: string; taxRateBps: number; invoicePrefix: string;
   invoiceLayout: AppSettings["invoiceLayout"]; logoUrl: string | null; letterheadUrl: string | null;
   letterheadMimeType: string | null;
+  signatureUrl: string | null; signatureMimeType: string | null;
+  stampUrl: string | null; stampMimeType: string | null;
 };
 
 export type WorkspaceData = {
@@ -133,6 +136,10 @@ export async function loadWorkspaceData(currentSettings: AppSettings): Promise<W
       logoUrl: business.logoUrl ?? null,
       letterheadUrl: business.letterheadUrl ?? null,
       letterheadMimeType: business.letterheadMimeType ?? null,
+      signatureUrl: business.signatureUrl ?? null,
+      signatureMimeType: business.signatureMimeType ?? null,
+      stampUrl: business.stampUrl ?? null,
+      stampMimeType: business.stampMimeType ?? null,
     },
     customers: apiCustomers.map((customer) => ({
       id: customer.id,
@@ -165,8 +172,11 @@ export async function loadWorkspaceData(currentSettings: AppSettings): Promise<W
         description: item.description,
         quantity: Number(item.quantity),
         unitPriceCents: Number(item.unitPriceCents),
+        discountCents: Number(item.discountCents ?? 0),
+        taxRateBps: item.taxRateBps ?? undefined,
       })),
       subtotalCents: Number(invoice.subtotalCents),
+      discountCents: Number(invoice.discountCents ?? 0),
       taxRateBps: invoice.taxRateBps,
       taxCents: Number(invoice.taxCents),
       totalCents: Number(invoice.totalCents),
@@ -260,4 +270,32 @@ export async function uploadBusinessLetterhead(file: File) {
 
 export async function removeBusinessLetterhead() {
   return apiRequest<void>("/tenants/current/letterhead", { method: "DELETE" });
+}
+
+export async function uploadBusinessInvoiceAsset(asset: "signature" | "stamp", file: File) {
+  return apiRequest<{ assetUrl: string; mimeType: string }>(`/tenants/current/${asset}`, {
+    method: "PUT",
+    headers: { "Content-Type": file.type },
+    body: file,
+  });
+}
+
+export async function removeBusinessInvoiceAsset(asset: "signature" | "stamp") {
+  return apiRequest<void>(`/tenants/current/${asset}`, { method: "DELETE" });
+}
+
+export async function loadInvoicePhotos(invoiceId: string) {
+  return apiRequest<InvoicePhoto[]>(`/invoices/${invoiceId}/photos`);
+}
+
+export async function uploadInvoicePhoto(invoiceId: string, file: File) {
+  return apiRequest<InvoicePhoto>(`/invoices/${invoiceId}/photos?name=${encodeURIComponent(file.name)}`, {
+    method: "POST",
+    headers: { "Content-Type": file.type },
+    body: file,
+  });
+}
+
+export async function removeInvoicePhoto(invoiceId: string, photoId: string) {
+  return apiRequest<void>(`/invoices/${invoiceId}/photos/${photoId}`, { method: "DELETE" });
 }

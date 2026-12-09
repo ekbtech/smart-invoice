@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import {
   ArrowDownLeft, ArrowRight, ArrowUpRight, Bell, BriefcaseBusiness, CalendarDays, Check, Download,
@@ -16,6 +16,7 @@ import { ExpensesPage, IntegrationsPage, SecurityAuditPage, SmartToolsPage, Supp
 import DeliveryNoteDialog from "./components/DeliveryNoteDialog";
 import InvoiceDetail from "./components/InvoiceDetail";
 import InvoiceDialog from "./components/InvoiceDialog";
+import InvoiceLoadingScreen from "./components/InvoiceLoadingScreen";
 import InvoiceTemplates from "./components/InvoiceTemplates";
 import Modal from "./components/Modal";
 import NotificationCenter from "./components/NotificationCenter";
@@ -27,7 +28,7 @@ import RecordDialog from "./components/RecordDialog";
 import RecurringInvoicesPage from "./components/RecurringInvoicesPage";
 import SubscriptionPanel from "./components/SubscriptionPanel";
 import { initialCustomers, initialInvoices, initialPayments, initialProducts, initialSettings } from "./data";
-import { apiRequest, loadWorkspaceData, updateBusinessSettings, type Session } from "./lib/api";
+import { apiRequest, loadWorkspaceData, removeInvoicePhoto, updateBusinessSettings, uploadInvoicePhoto, type Session } from "./lib/api";
 import { downloadCsv, downloadPdf } from "./lib/download";
 import type { AppSettings, Customer, DeliveryNote, DeliveryNoteInput, Invoice, InvoiceStatus, Payment, Product, Quotation, View } from "./types";
 import { formatDate, formatMoney, getInvoiceNumber, getInvoiceStatus, makeId, readStorage } from "./utils";
@@ -39,6 +40,7 @@ type AppMode = "checking" | "auth" | "demo" | "server" | "unavailable";
 const navigation: { label: View; icon: typeof LayoutDashboard; section: "main" | "manage" | "tools" }[] = [
   { label: "Dashboard", icon: LayoutDashboard, section: "main" },
   { label: "Invoices", icon: FileText, section: "main" },
+  { label: "Invoice Designer", icon: Palette, section: "main" },
   { label: "Customers", icon: Users, section: "manage" },
   { label: "Products", icon: Package, section: "manage" },
   { label: "Payments", icon: CreditCard, section: "manage" },
@@ -59,6 +61,9 @@ const navigation: { label: View; icon: typeof LayoutDashboard; section: "main" |
 const quickNavigation: { label: string; view: View }[] = [
   { label: "Dashboard", view: "Dashboard" },
   { label: "Invoice Management", view: "Invoices" },
+  { label: "Customers", view: "Customers" },
+  { label: "Products", view: "Products" },
+  { label: "Payments", view: "Payments" },
   { label: "Quotations", view: "Quotations" },
   { label: "Proformas", view: "Proformas" },
   { label: "Adjustments", view: "Adjustments" },
@@ -66,6 +71,33 @@ const quickNavigation: { label: string; view: View }[] = [
   { label: "Reports & Analytics", view: "Reports" },
   { label: "Subscription Plan", view: "Subscription plan" },
 ];
+
+const submenuNavigation: Partial<Record<View, { label: string; view: View; icon: typeof LayoutDashboard }[]>> = {
+  Invoices: [
+    { label: "Create Invoice", view: "Create Invoice", icon: FilePlus2 },
+    { label: "All Invoices", view: "All Invoices", icon: FileText },
+    { label: "Draft Invoices", view: "Draft Invoices", icon: FileText },
+    { label: "Sent Invoices", view: "Sent Invoices", icon: FileText },
+    { label: "Paid Invoices", view: "Paid Invoices", icon: Check },
+    { label: "Unpaid Invoices", view: "Unpaid Invoices", icon: WalletCards },
+    { label: "Overdue Invoices", view: "Overdue Invoices", icon: CalendarDays },
+    { label: "Cancelled Invoices", view: "Cancelled Invoices", icon: X },
+  ],
+  Customers: [
+    { label: "Add Customer", view: "Add Customer", icon: Plus },
+    { label: "Customer List", view: "Customers", icon: Users },
+    { label: "Customer Statements", view: "Customer Statements", icon: FileText },
+    { label: "Customer Transactions", view: "Customer Transactions", icon: CreditCard },
+  ],
+  Products: [
+    { label: "Add Product", view: "Add Product", icon: Plus },
+    { label: "Product List", view: "Products", icon: Package },
+  ],
+  Payments: [
+    { label: "Record Payment", view: "Record Payment", icon: Plus },
+    { label: "Payment History", view: "Payments", icon: CreditCard },
+  ],
+};
 
 const colorNames = ["violet", "green", "pink", "blue"];
 const statuses: StatusFilter[] = ["All", "Paid", "Pending", "Overdue", "Draft", "Void"];
@@ -148,6 +180,8 @@ function App() {
   const [isPlatformAdmin, setIsPlatformAdmin] = useState(false);
   const [authNotice, setAuthNotice] = useState("");
   const [workspaceLoading, setWorkspaceLoading] = useState(false);
+  const [loadingMessage, setLoadingMessage] = useState<string | null>(null);
+  const loadingTimer = useRef<number | null>(null);
   const [settings, setSettings] = useState<AppSettings>(() => {
     const savedSettings = readStorage("sip-settings", initialSettings);
     return {
@@ -158,6 +192,10 @@ function App() {
       logoUrl: savedSettings.logoUrl ?? null,
       letterheadUrl: savedSettings.letterheadUrl ?? null,
       letterheadMimeType: savedSettings.letterheadMimeType ?? null,
+      signatureUrl: savedSettings.signatureUrl ?? null,
+      signatureMimeType: savedSettings.signatureMimeType ?? null,
+      stampUrl: savedSettings.stampUrl ?? null,
+      stampMimeType: savedSettings.stampMimeType ?? null,
     };
   });
   const [customers, setCustomers] = useState<Customer[]>(() => readStorage("sip-customers", initialCustomers));
@@ -168,12 +206,39 @@ function App() {
   const [view, setView] = useState<View>("Dashboard");
   const [dialog, setDialog] = useState<Dialog>(null);
   const [selectedInvoiceId, setSelectedInvoiceId] = useState<string | null>(null);
+  const [invoiceDialogSource, setInvoiceDialogSource] = useState<Invoice | null>(null);
+  const [isEditingInvoice, setIsEditingInvoice] = useState(false);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("All");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [expandedMenu, setExpandedMenu] = useState<View | null>(null);
   const [toast, setToast] = useState("");
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+
+  function showInvoiceLoading(message: string, duration: number | null = 550) {
+    if (loadingTimer.current !== null) {
+      window.clearTimeout(loadingTimer.current);
+      loadingTimer.current = null;
+    }
+    setLoadingMessage(message);
+    if (duration !== null) {
+      loadingTimer.current = window.setTimeout(() => {
+        setLoadingMessage(null);
+        loadingTimer.current = null;
+      }, duration);
+    }
+  }
+
+  function hideInvoiceLoading() {
+    if (loadingTimer.current !== null) window.clearTimeout(loadingTimer.current);
+    loadingTimer.current = null;
+    setLoadingMessage(null);
+  }
+
+  useEffect(() => () => {
+    if (loadingTimer.current !== null) window.clearTimeout(loadingTimer.current);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -249,7 +314,16 @@ function App() {
 
   const filteredInvoices = invoices.filter((invoice) => {
     const matchesSearch = `${invoice.number} ${invoice.customerName} ${invoice.customerEmail}`.toLowerCase().includes(search.toLowerCase());
-    return matchesSearch && (statusFilter === "All" || getInvoiceStatus(invoice) === statusFilter);
+    const status = getInvoiceStatus(invoice);
+    const matchesPage = view === "All Invoices" ? true
+      : view === "Draft Invoices" ? status === "Draft"
+        : view === "Sent Invoices" ? !invoice.isDraft && !invoice.isVoid
+        : view === "Paid Invoices" ? status === "Paid"
+          : view === "Unpaid Invoices" ? status === "Pending" || status === "Overdue"
+            : view === "Overdue Invoices" ? status === "Overdue"
+              : view === "Cancelled Invoices" ? status === "Void"
+                : statusFilter === "All" || status === statusFilter;
+    return matchesSearch && matchesPage;
   });
   const filteredCustomers = customers.filter((customer) => `${customer.name} ${customer.email} ${customer.company}`.toLowerCase().includes(search.toLowerCase()));
   const filteredProducts = products.filter((product) => `${product.name} ${product.category} ${product.description}`.toLowerCase().includes(search.toLowerCase()));
@@ -351,7 +425,12 @@ function App() {
     showToast(`${business.name} is ready.`);
   }
 
-  function navigate(next: View) {
+  function navigate(next: View, preserveSubmenu = false) {
+    const submenuOwner = navigation.find((item) =>
+      item.label !== next && submenuNavigation[item.label]?.some((child) => child.view === next && child.view !== item.label),
+    )?.label;
+    if (!preserveSubmenu) setExpandedMenu(submenuOwner ?? (submenuNavigation[next] ? next : null));
+    if (next !== view) showInvoiceLoading(`Opening ${next.toLowerCase()}…`);
     setView(next);
     setSearch("");
     setSidebarOpen(false);
@@ -373,11 +452,17 @@ function App() {
     setMode("auth");
   }
 
-  async function saveInvoice(invoice: Invoice) {
+  async function saveInvoice(invoice: Invoice, newPhotos: File[] = [], removedPhotoIds: string[] = []) {
+    const editing = isEditingInvoice && invoiceDialogSource?.id === invoice.id;
     if (mode === "server") {
+      showInvoiceLoading(invoice.isDraft ? "Saving your draft…" : editing ? "Updating your invoice…" : "Generating your invoice…", null);
+      let persistedInvoice: { id: string; invoiceNumber: string; status: string } | null = null;
+      const issueAfterPhotos = !invoice.isDraft && (newPhotos.length > 0 || removedPhotoIds.length > 0);
       try {
-        const created = await apiRequest<{ id: string; invoiceNumber: string }>("/invoices", {
-          method: "POST",
+        const saved = await apiRequest<{ id: string; invoiceNumber: string }>(
+          editing ? `/invoices/${invoice.id}` : "/invoices",
+          {
+          method: editing ? "PATCH" : "POST",
           body: JSON.stringify({
             customerId: invoice.customerId,
             issueDate: invoice.issueDate,
@@ -385,36 +470,66 @@ function App() {
             currency: invoice.currency,
             taxRateBps: invoice.taxRateBps,
             templateId: invoice.templateId ?? null,
+            templateConfig: invoice.templateConfig ?? null,
             notes: invoice.notes,
-            issueNow: !invoice.isDraft,
+            issueNow: !invoice.isDraft && !issueAfterPhotos,
             items: invoice.items.map((item) => ({
               productId: products.find((product) => product.name === item.description)?.id ?? null,
               description: item.description,
               quantity: item.quantity,
               unitPriceCents: item.unitPriceCents,
+              discountCents: item.discountCents ?? 0,
+              taxRateBps: item.taxRateBps,
             })),
           }),
         });
+        persistedInvoice = {
+          ...saved,
+          status: invoice.isDraft || issueAfterPhotos ? "draft" : "issued",
+        };
+        for (const photoId of removedPhotoIds) await removeInvoicePhoto(saved.id, photoId);
+        for (const photo of newPhotos) await uploadInvoicePhoto(saved.id, photo);
+        if ((editing && !invoice.isDraft) || issueAfterPhotos) {
+          await apiRequest(`/invoices/${saved.id}/issue`, { method: "POST" });
+          persistedInvoice.status = "issued";
+        }
         await refreshServerWorkspace();
+        if (view === "Create Invoice") setView("Invoices");
         if (invoice.isDraft) {
           setDialog(null);
-          showToast("Invoice saved as a draft.");
+          setInvoiceDialogSource(null);
+          setIsEditingInvoice(false);
+          showToast(editing ? "Draft invoice changes saved." : "Invoice saved as a draft.");
         } else {
-          setSelectedInvoiceId(created.id);
+          setSelectedInvoiceId(saved.id);
           setDialog("detail");
-          showToast(`${created.invoiceNumber} issued. You can now create its delivery note.`);
+          setInvoiceDialogSource(null);
+          setIsEditingInvoice(false);
+          showToast(`${saved.invoiceNumber} issued. You can now create its delivery note.`);
         }
       } catch (error) {
+        if (persistedInvoice?.status === "draft" && !editing) {
+          setInvoiceDialogSource({ ...invoice, id: persistedInvoice.id, number: persistedInvoice.invoiceNumber, isDraft: true });
+          setIsEditingInvoice(true);
+        }
         showToast(error instanceof Error ? error.message : "Could not save this invoice.");
+      } finally {
+        hideInvoiceLoading();
       }
       return;
     }
-    setInvoices((current) => [invoice, ...current]);
-    setDialog(null);
-    showToast(invoice.isDraft ? "Invoice saved as a draft." : `${invoice.number} has been issued.`);
+    setInvoices((current) => editing
+      ? current.map((entry) => entry.id === invoice.id ? invoice : entry)
+      : [invoice, ...current]);
+    if (view === "Create Invoice") setView("Invoices");
+    if (!invoice.isDraft) setSelectedInvoiceId(invoice.id);
+    setDialog(invoice.isDraft ? null : "detail");
+    setInvoiceDialogSource(null);
+    setIsEditingInvoice(false);
+    showToast(invoice.isDraft ? (editing ? "Draft invoice changes saved." : "Invoice saved as a draft.") : `${invoice.number} has been issued.`);
   }
 
-  async function savePayment(payment: Payment) {
+  async function savePayment(payment: Payment, returnToPayments = false) {
     if (mode === "server") {
       try {
         await apiRequest("/payments", {
@@ -427,7 +542,8 @@ function App() {
           }),
         });
         await refreshServerWorkspace();
-        setDialog(null);
+        if (returnToPayments) navigate("Payments");
+        else setDialog(null);
         showToast("Payment recorded and invoice balance updated.");
       } catch (error) {
         showToast(error instanceof Error ? error.message : "Could not record this payment.");
@@ -438,23 +554,30 @@ function App() {
     setInvoices((current) => current.map((invoice) => invoice.id === payment.invoiceId
       ? { ...invoice, amountPaidCents: Math.min(invoice.totalCents, invoice.amountPaidCents + payment.amountCents) }
       : invoice));
-    setDialog(null);
+    if (returnToPayments) navigate("Payments");
+    else setDialog(null);
     showToast("Payment recorded and invoice balance updated.");
   }
 
   async function downloadInvoicePdf(invoice: Invoice) {
+    showInvoiceLoading("Preparing your invoice PDF…", null);
     try {
       await downloadPdf(`/invoices/${invoice.id}/pdf`, `${invoice.number}.pdf`);
     } catch (error) {
       showToast(error instanceof Error ? error.message : "Could not download this invoice.");
+    } finally {
+      hideInvoiceLoading();
     }
   }
 
   async function downloadDeliveryNotePdf(id: string, deliveryNumber: string) {
+    showInvoiceLoading("Preparing your delivery note…", null);
     try {
       await downloadPdf(`/delivery-notes/${id}/pdf`, `${deliveryNumber}.pdf`);
     } catch (error) {
       showToast(error instanceof Error ? error.message : "Could not download this delivery note.");
+    } finally {
+      hideInvoiceLoading();
     }
   }
 
@@ -470,10 +593,13 @@ function App() {
   }
 
   async function downloadPaymentReceipt(payment: Payment) {
+    showInvoiceLoading("Preparing your payment receipt…", null);
     try {
       await downloadPdf(`/payments/${payment.id}/receipt.pdf`, `receipt-${payment.id.slice(0, 8)}.pdf`);
     } catch (error) {
       showToast(error instanceof Error ? error.message : "Could not download this receipt.");
+    } finally {
+      hideInvoiceLoading();
     }
   }
 
@@ -485,7 +611,7 @@ function App() {
     }
   }
 
-  async function saveCustomer(customer: Customer) {
+  async function saveCustomer(customer: Customer, returnToCustomers = false) {
     if (mode === "server") {
       try {
         await apiRequest("/customers", {
@@ -499,7 +625,8 @@ function App() {
           }),
         });
         await refreshServerWorkspace();
-        setDialog(null);
+        if (returnToCustomers) navigate("Customers");
+        else setDialog(null);
         showToast("Customer added successfully.");
       } catch (error) {
         showToast(error instanceof Error ? error.message : "Could not add this customer.");
@@ -507,11 +634,12 @@ function App() {
       return;
     }
     setCustomers((current) => [customer, ...current]);
-    setDialog(null);
+    if (returnToCustomers) navigate("Customers");
+    else setDialog(null);
     showToast("Customer added successfully.");
   }
 
-  async function saveProduct(product: Product) {
+  async function saveProduct(product: Product, returnToProducts = false) {
     if (mode === "server") {
       try {
         await apiRequest("/products", {
@@ -524,7 +652,8 @@ function App() {
           }),
         });
         await refreshServerWorkspace();
-        setDialog(null);
+        if (returnToProducts) navigate("Products");
+        else setDialog(null);
         showToast("Product added to your catalog.");
       } catch (error) {
         showToast(error instanceof Error ? error.message : "Could not add this product.");
@@ -532,7 +661,8 @@ function App() {
       return;
     }
     setProducts((current) => [product, ...current]);
-    setDialog(null);
+    if (returnToProducts) navigate("Products");
+    else setDialog(null);
     showToast("Product added to your catalog.");
   }
 
@@ -616,6 +746,7 @@ function App() {
 
   async function issueInvoice(invoice: Invoice) {
     if (mode === "server") {
+      showInvoiceLoading("Issuing your invoice…", null);
       try {
         await apiRequest(`/invoices/${invoice.id}/issue`, { method: "POST", body: "{}" });
         await refreshServerWorkspace();
@@ -623,6 +754,8 @@ function App() {
         showToast(`${invoice.number} has been issued.`);
       } catch (error) {
         showToast(error instanceof Error ? error.message : "Could not issue this invoice.");
+      } finally {
+        hideInvoiceLoading();
       }
       return;
     }
@@ -654,14 +787,23 @@ function App() {
     showToast(`${invoice.number} has been voided.`);
   }
 
+  function openInvoiceDesigner(source: Invoice | null, editing: boolean) {
+    setInvoiceDialogSource(source);
+    setIsEditingInvoice(editing);
+    showInvoiceLoading("Opening invoice designer…");
+    setDialog("invoice");
+  }
+
   function openCreateInvoice() {
     if (customers.length === 0) {
       showToast("Add a customer before creating an invoice.");
-      setView("Customers");
+      navigate("Customers");
       setDialog("customer");
       return;
     }
-    setDialog("invoice");
+    setInvoiceDialogSource(null);
+    setIsEditingInvoice(false);
+    navigate("Create Invoice");
   }
 
   function searchWorkspace(event: KeyboardEvent<HTMLInputElement>) {
@@ -681,10 +823,11 @@ function App() {
 
   return (
     mode === "checking" || workspaceLoading
-      ? <div className="app-loading"><span className="loading-mark"><BriefcaseBusiness size={19} /></span><strong>{workspaceLoading ? "Loading your business…" : "Connecting to your workspace…"}</strong><span>Your records stay private to your business.</span></div>
+      ? <InvoiceLoadingScreen message={workspaceLoading ? "Loading your business…" : "Connecting to your workspace…"} />
       : mode === "auth" || mode === "unavailable"
         ? <AuthPage onAuthenticated={activateSession} notice={mode === "unavailable" ? authNotice : undefined} />
         : <div className={`app-shell color-theme-${settings.colorTheme ?? "blue"} ${settings.lightMode ? "light-mode" : ""}`}>
+       {loadingMessage && <InvoiceLoadingScreen key={loadingMessage} message={loadingMessage} overlay />}
       {sidebarOpen && <button className="mobile-backdrop" aria-label="Close navigation" onClick={() => setSidebarOpen(false)} />}
       <aside className={`sidebar ${sidebarOpen ? "sidebar-open" : ""} ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
         <div className="brand">
@@ -699,19 +842,37 @@ function App() {
         </button>
         <nav className="sidebar-nav" aria-label="Main navigation">
           {navigation.filter((item) => item.label !== "Platform admin" || isPlatformAdmin)
-            .filter((item) => mode === "server" || ["Dashboard", "Invoices", "Customers", "Products", "Payments", "Reports", "Settings", "Smart tools", "Subscription plan"].includes(item.label))
+            .filter((item) => mode === "server" || ["Dashboard", "Invoices", "Invoice Designer", "Customers", "Products", "Payments", "Reports", "Settings", "Smart tools", "Subscription plan"].includes(item.label))
             .filter((item) => !["Expenses", "Suppliers"].includes(item.label) || ["owner", "admin", "finance_manager", "accountant", "auditor"].includes(userRole))
             .filter((item) => item.label !== "Tax management" || mode !== "server" || ["owner", "admin", "finance_manager", "accountant", "sales_officer", "auditor"].includes(userRole))
             .filter((item) => item.label !== "Security & Audit Logs" || ["owner", "admin", "finance_manager", "accountant", "auditor"].includes(userRole))
-            .map((item) => <NavButton key={item.label} item={{ ...item, displayLabel: ({
-              Invoices: "Invoice Management",
-              Products: "Products & Services",
-              Reports: "Reports & Analytics",
-              "Tax management": "Tax Management",
-              "Smart tools": "AI Smart Tools",
-              "Subscription plan": "Subscription Plan",
-              Settings: "System Settings",
-            } as Partial<Record<View, string>>)[item.label] }} active={view === item.label || (item.label === "Invoices" && ["Proformas", "Quotations", "Recurring", "Adjustments"].includes(view))} onClick={() => navigate(item.label)} badge={item.label === "Invoices" && invoiceStats.overdue > 0 ? String(invoiceStats.overdue) : undefined} />)}
+            .map((item) => {
+              const children = submenuNavigation[item.label];
+              const expanded = expandedMenu === item.label;
+              return <div className="nav-group" key={item.label}>
+                <NavButton item={{ ...item, displayLabel: ({
+                  Invoices: "Invoice Management",
+                  Products: "Products & Services",
+                  Reports: "Reports & Analytics",
+                  "Tax management": "Tax Management",
+                  "Smart tools": "AI Smart Tools",
+                  "Subscription plan": "Subscription Plan",
+                  Settings: "System Settings",
+                } as Partial<Record<View, string>>)[item.label] }} active={view === item.label || Boolean(children?.some((child) => child.view === view)) || (item.label === "Invoices" && ["Proformas", "Quotations", "Recurring", "Adjustments"].includes(view)) || (item.label === "Invoice Designer" && dialog === "invoice")} hasChildren={Boolean(children)} expanded={expanded} onClick={() => {
+                  if (children) {
+                    setExpandedMenu(expanded ? null : item.label);
+                    if (view !== item.label) navigate(item.label, true);
+                  } else if (item.label === "Invoice Designer") openCreateInvoice();
+                  else navigate(item.label);
+                }} badge={item.label === "Invoices" && invoiceStats.overdue > 0 ? String(invoiceStats.overdue) : undefined} />
+                {expanded && children?.map((child) => {
+                  const Icon = child.icon;
+                  return <button className={`nav-item nav-subitem ${view === child.view ? "nav-subitem-active" : ""}`} key={child.label} title={child.label} onClick={() => child.view === "Create Invoice" ? openCreateInvoice() : navigate(child.view)}>
+                    <Icon size={16} strokeWidth={1.8} /><span>{child.label}</span>
+                  </button>;
+                })}
+              </div>;
+            })}
         </nav>
         <div className="sidebar-bottom">
           <button className="nav-item nav-item-logout" onClick={mode === "server" ? () => void logout() : switchToAccount} title="Logout"><LogOut size={18} strokeWidth={1.8} /><span>Logout</span></button>
@@ -741,8 +902,8 @@ function App() {
 
         <nav className="top-navigation" aria-label="Quick navigation">
           <div className="top-navigation-links">
-            {quickNavigation.filter((item) => mode === "server" || ["Dashboard", "Invoice Management", "Quotations", "Reports & Analytics", "Subscription Plan"].includes(item.label))
-              .map((item) => <button key={item.view} className={`top-navigation-link ${view === item.view || (item.view === "Invoices" && ["Proformas", "Quotations", "Recurring", "Adjustments"].includes(view)) ? "top-navigation-link-active" : ""}`} onClick={() => navigate(item.view)}>{item.label}</button>)}
+            {quickNavigation.filter((item) => mode === "server" || ["Dashboard", "Invoice Management", "Customers", "Products", "Payments", "Quotations", "Reports & Analytics", "Subscription Plan"].includes(item.label))
+              .map((item) => <button key={item.view} className={`top-navigation-link ${view === item.view || (item.view === "Invoices" && ["Create Invoice", "All Invoices", "Draft Invoices", "Sent Invoices", "Paid Invoices", "Unpaid Invoices", "Overdue Invoices", "Cancelled Invoices", "Proformas", "Quotations", "Recurring", "Adjustments"].includes(view)) || (item.view === "Customers" && ["Add Customer", "Customer Statements", "Customer Transactions"].includes(view)) || (item.view === "Products" && view === "Add Product") || (item.view === "Payments" && view === "Record Payment") ? "top-navigation-link-active" : ""}`} onClick={() => navigate(item.view)}>{item.label}</button>)}
             {isPlatformAdmin && <button className={`top-navigation-link ${view === "Platform admin" ? "top-navigation-link-active" : ""}`} onClick={() => navigate("Platform admin")}>Platform admin</button>}
           </div>
         </nav>
@@ -750,17 +911,51 @@ function App() {
         <div className="content-area">
           {view === "Dashboard" && <Dashboard
             settings={settings} invoices={invoices} payments={payments} invoiceStats={invoiceStats} userName={session?.user.fullName ?? "Evans"}
-            onNewInvoice={openCreateInvoice} onNewCustomer={() => setDialog("customer")}
-            onNewProduct={() => setDialog("product")} onNewPayment={() => setDialog("payment")}
+            onNewInvoice={openCreateInvoice} onNewCustomer={() => navigate("Add Customer")}
+            onNewProduct={() => navigate("Add Product")} onNewPayment={() => navigate("Record Payment")}
             onViewInvoices={() => navigate("Invoices")} onOpenInvoice={openInvoice} onViewPayments={() => navigate("Payments")}
           />}
-          {view === "Invoices" && <InvoicesPage invoices={filteredInvoices} totalCount={invoices.length} search={search} statusFilter={statusFilter} setStatusFilter={setStatusFilter} onNew={openCreateInvoice} onOpen={openInvoice} />}
-          {view === "Customers" && <CustomersPage customers={filteredCustomers.map((customer) => ({ ...customer, invoiceCount: invoices.filter((invoice) => invoice.customerId === customer.id).length }))} totalCount={customers.length} search={search} onNew={() => setDialog("customer")} />}
-          {view === "Products" && <ProductsPage products={filteredProducts} totalCount={products.length} currency={settings.currency} search={search} onNew={() => setDialog("product")} />}
-          {view === "Payments" && <PaymentsPage payments={filteredPayments} totalCount={payments.length} currency={settings.currency} search={search} onNew={() => setDialog("payment")} onOpenInvoice={(payment) => {
+          {view === "Create Invoice" && <InvoiceDialog
+            key={`${invoiceDialogSource?.id ?? "new"}-${isEditingInvoice}`}
+            customers={customers}
+            products={products}
+            settings={settings}
+            currency={settings.currency}
+            taxRateBps={settings.taxRateBps}
+            initialInvoice={invoiceDialogSource}
+            isEditing={isEditingInvoice}
+            invoiceNumber={isEditingInvoice && invoiceDialogSource ? invoiceDialogSource.number : mode === "server" ? "Assigned when saved" : getInvoiceNumber(invoices)}
+            serverMode={mode === "server"}
+            page
+            onClose={() => navigate("Invoices")}
+            onManageBranding={() => navigate("Settings")}
+            onSave={saveInvoice}
+          />}
+          {(view === "Invoices" || ["All Invoices", "Draft Invoices", "Sent Invoices", "Paid Invoices", "Unpaid Invoices", "Overdue Invoices", "Cancelled Invoices"].includes(view)) && <InvoicesPage
+          invoices={filteredInvoices}
+          totalCount={invoices.length}
+          search={search}
+          statusFilter={statusFilter}
+          setStatusFilter={(filter) => {
+            setStatusFilter(filter);
+            if (view !== "Invoices") navigate("Invoices");
+          }}
+          onNew={openCreateInvoice}
+          onOpen={openInvoice}
+          title={view === "Invoices" || view === "All Invoices" ? "All Invoices" : view}
+          showStatusFilters={view === "Invoices" || view === "All Invoices"}
+          />}
+          {view === "Customers" && <CustomersPage customers={filteredCustomers.map((customer) => ({ ...customer, invoiceCount: invoices.filter((invoice) => invoice.customerId === customer.id).length }))} totalCount={customers.length} search={search} onNew={() => navigate("Add Customer")} />}
+          {view === "Add Customer" && <RecordDialog key="customer-page" kind="customer" page onClose={() => navigate("Customers")} onSave={(customer) => void saveCustomer(customer, true)} />}
+          {view === "Customer Statements" && <CustomerStatementsPage customers={customers} invoices={invoices} payments={payments} currency={settings.currency} />}
+          {view === "Customer Transactions" && <CustomerTransactionsPage customers={customers} invoices={invoices} payments={payments} />}
+          {view === "Products" && <ProductsPage products={filteredProducts} totalCount={products.length} currency={settings.currency} search={search} onNew={() => navigate("Add Product")} />}
+          {view === "Add Product" && <RecordDialog key="product-page" kind="product" page onClose={() => navigate("Products")} onSave={(product) => void saveProduct(product, true)} />}
+          {view === "Payments" && <PaymentsPage payments={filteredPayments} totalCount={payments.length} currency={settings.currency} search={search} onNew={() => navigate("Record Payment")} onOpenInvoice={(payment) => {
             const invoice = invoices.find((entry) => entry.id === payment.invoiceId);
             if (invoice) openInvoice(invoice);
           }} />}
+          {view === "Record Payment" && <PaymentDialog key="payment-page" invoices={invoices} currency={settings.currency} page onClose={() => navigate("Payments")} onSave={(payment) => void savePayment(payment, true)} />}
           {view === "Expenses" && mode === "server" && <ExpensesPage currency={settings.currency} canWrite={["owner", "admin", "finance_manager", "accountant"].includes(userRole)} />}
           {view === "Suppliers" && mode === "server" && <SuppliersPage canWrite={["owner", "admin", "finance_manager", "accountant"].includes(userRole)} />}
           {view === "Adjustments" && mode === "server" && <AdjustmentNotesPage invoices={invoices} currency={settings.currency} canWrite={["owner", "admin", "finance_manager", "accountant", "sales_officer"].includes(session?.tenants.find((tenant) => tenant.id === session.activeTenantId)?.role ?? "")} onChanged={refreshServerWorkspace} />}
@@ -794,11 +989,11 @@ function App() {
         </div>
       </main>
 
-      {dialog === "invoice" && <InvoiceDialog customers={customers} products={products} currency={settings.currency} taxRateBps={settings.taxRateBps} invoiceNumber={mode === "server" ? "Assigned when saved" : getInvoiceNumber(invoices)} serverMode={mode === "server"} onClose={() => setDialog(null)} onSave={saveInvoice} />}
+      {dialog === "invoice" && <InvoiceDialog key={`${invoiceDialogSource?.id ?? "new"}-${isEditingInvoice}`} customers={customers} products={products} settings={settings} initialInvoice={invoiceDialogSource} isEditing={isEditingInvoice} currency={settings.currency} taxRateBps={settings.taxRateBps} invoiceNumber={isEditingInvoice && invoiceDialogSource ? invoiceDialogSource.number : mode === "server" ? "Assigned when saved" : getInvoiceNumber(invoices)} serverMode={mode === "server"} onClose={() => { setDialog(null); setInvoiceDialogSource(null); setIsEditingInvoice(false); }} onManageBranding={() => { setDialog(null); setInvoiceDialogSource(null); setIsEditingInvoice(false); navigate("Settings"); }} onSave={saveInvoice} />}
       {dialog === "customer" && <RecordDialog kind="customer" onClose={() => setDialog(null)} onSave={saveCustomer} />}
       {dialog === "product" && <RecordDialog kind="product" onClose={() => setDialog(null)} onSave={saveProduct} />}
       {dialog === "payment" && <PaymentDialog invoices={invoices} currency={settings.currency} onClose={() => setDialog(null)} onSave={savePayment} />}
-      {dialog === "detail" && selectedInvoice && <InvoiceDetail invoice={selectedInvoice} settings={settings} payments={payments} serverMode={mode === "server"} canWriteInvoices={["owner", "admin", "finance_manager", "accountant", "sales_officer"].includes(session?.tenants.find((tenant) => tenant.id === session.activeTenantId)?.role ?? "")} onClose={() => setDialog(null)} onRecordPayment={() => setDialog("payment")} onIssue={() => void issueInvoice(selectedInvoice)} onVoid={() => void voidInvoice(selectedInvoice)} onCreateDeliveryNote={() => setDialog("delivery-note")} onDownloadDeliveryNote={() => selectedInvoice.deliveryNoteId && selectedInvoice.deliveryNoteNumber && void downloadDeliveryNotePdf(selectedInvoice.deliveryNoteId, selectedInvoice.deliveryNoteNumber)} onDownloadInvoice={() => void downloadInvoicePdf(selectedInvoice)} onDownloadReceipt={(payment) => void downloadPaymentReceipt(payment)} />}
+      {dialog === "detail" && selectedInvoice && <InvoiceDetail invoice={selectedInvoice} settings={settings} payments={payments} serverMode={mode === "server"} canWriteInvoices={mode !== "server" || ["owner", "admin", "finance_manager", "accountant", "sales_officer"].includes(session?.tenants.find((tenant) => tenant.id === session.activeTenantId)?.role ?? "")} onClose={() => setDialog(null)} onEditDraft={() => openInvoiceDesigner(selectedInvoice, true)} onDuplicate={() => openInvoiceDesigner(selectedInvoice, false)} onRecordPayment={() => setDialog("payment")} onIssue={() => void issueInvoice(selectedInvoice)} onVoid={() => void voidInvoice(selectedInvoice)} onCreateDeliveryNote={() => setDialog("delivery-note")} onDownloadDeliveryNote={() => selectedInvoice.deliveryNoteId && selectedInvoice.deliveryNoteNumber && void downloadDeliveryNotePdf(selectedInvoice.deliveryNoteId, selectedInvoice.deliveryNoteNumber)} onDownloadInvoice={() => void downloadInvoicePdf(selectedInvoice)} onDownloadReceipt={(payment) => void downloadPaymentReceipt(payment)} />}
       {dialog === "delivery-note" && selectedInvoice && <DeliveryNoteDialog invoice={selectedInvoice} onClose={() => setDialog("detail")} onSave={(input) => saveDeliveryNote(selectedInvoice, input)} />}
       {dialog === "quotation" && <QuotationDialog customers={customers} products={products} currency={settings.currency} taxRateBps={settings.taxRateBps} onClose={() => setDialog(null)} onSave={saveQuotation} />}
       {dialog === "workspace" && session && <Modal title="Your businesses" subtitle="Each business has its own private records." onClose={() => setDialog(null)}><div className="workspace-options">{session.tenants.map((tenant) => <button key={tenant.id} className={`workspace-option ${tenant.id === session.activeTenantId ? "workspace-option-active" : ""}`} onClick={() => void switchTenant(tenant.id)}><span className="workspace-avatar">{tenant.name[0]?.toUpperCase()}</span><span><strong>{tenant.name}</strong><small>{tenant.role} · {tenant.currency}</small></span>{tenant.id === session.activeTenantId && <Check size={17} />}</button>)}<button className="button button-secondary add-business-button" onClick={() => setDialog("add-business")}><Plus size={16} /> Add another business</button></div></Modal>}
@@ -808,10 +1003,10 @@ function App() {
   );
 }
 
-function NavButton({ item, active, onClick, badge }: { item: { label: View; icon: typeof LayoutDashboard; displayLabel?: string }; active: boolean; onClick: () => void; badge?: string }) {
+function NavButton({ item, active, onClick, badge, hasChildren = false, expanded = false }: { item: { label: View; icon: typeof LayoutDashboard; displayLabel?: string }; active: boolean; onClick: () => void; badge?: string; hasChildren?: boolean; expanded?: boolean }) {
   const Icon = item.icon;
   const label = item.displayLabel ?? item.label;
-  return <button className={`nav-item ${active ? "nav-item-active" : ""}`} onClick={onClick} title={label}><Icon size={18} strokeWidth={1.8} /><span>{label}</span>{badge && <small>{badge}</small>}</button>;
+  return <button className={`nav-item ${active ? "nav-item-active" : ""}`} onClick={onClick} title={label} aria-expanded={hasChildren ? expanded : undefined}><Icon size={18} strokeWidth={1.8} /><span>{label}</span>{badge && <small>{badge}</small>}{hasChildren && <ChevronDown className={`nav-expand-icon ${expanded ? "nav-expand-open" : ""}`} size={14} />}</button>;
 }
 
 function DemoSubscriptionPanel({ onSignIn }: { onSignIn: () => void }) {
@@ -923,13 +1118,13 @@ function StatCard({ label, value, accessibleValue, change, icon: Icon, tone }: {
   return <article className="stat-card" aria-label={`${label}: ${accessibleValue ?? value}`}><div className="stat-top"><span>{label}</span><span className={`stat-icon stat-${tone}`}><Icon size={17} /></span></div><strong className="stat-value" title={accessibleValue}>{value}</strong><div className="stat-change"><span className={`change-arrow ${tone === "orange" ? "change-warning" : ""}`}><ArrowUpRight size={13} /></span>{change}</div></article>;
 }
 
-function InvoicesPage({ invoices, totalCount, search, statusFilter, setStatusFilter, onNew, onOpen }: {
-  invoices: Invoice[]; totalCount: number; search: string; statusFilter: StatusFilter; setStatusFilter: (filter: StatusFilter) => void; onNew: () => void; onOpen: (invoice: Invoice) => void;
+function InvoicesPage({ invoices, totalCount, search, statusFilter, setStatusFilter, onNew, onOpen, title, showStatusFilters }: {
+  invoices: Invoice[]; totalCount: number; search: string; statusFilter: StatusFilter; setStatusFilter: (filter: StatusFilter) => void; onNew: () => void; onOpen: (invoice: Invoice) => void; title: string; showStatusFilters: boolean;
 }) {
   return <>
-    <PageHeader eyebrow="BILLING" title="Invoice Management" description="Create, track and manage invoices, proformas, quotations, adjustments and recurring billing." action={<button className="button button-primary" onClick={onNew}><Plus size={17} /> New invoice</button>} />
+    <PageHeader eyebrow="BILLING" title={title} description={showStatusFilters ? "Create, track and manage invoices, proformas, quotations, adjustments and recurring billing." : `Review ${title.toLowerCase()} and open a record to manage it.`} action={<button className="button button-primary" onClick={onNew}><Plus size={17} /> New invoice</button>} />
     <div className="panel listing-panel">
-      <div className="list-toolbar"><div className="filter-tabs" role="group" aria-label="Filter invoices by status">{statuses.map((status) => <button key={status} className={statusFilter === status ? "filter-tab active" : "filter-tab"} onClick={() => setStatusFilter(status)}>{status}{status === "All" && <span>{totalCount}</span>}</button>)}</div><button className="button button-quiet export-button" onClick={() => window.print()}><ArrowDownLeft size={15} /> Export / print</button></div>
+      <div className="list-toolbar">{showStatusFilters && <div className="filter-tabs" role="group" aria-label="Filter invoices by status">{statuses.map((status) => <button key={status} className={statusFilter === status ? "filter-tab active" : "filter-tab"} onClick={() => setStatusFilter(status)}>{status}{status === "All" && <span>{totalCount}</span>}</button>)}</div>}<button className="button button-quiet export-button" onClick={() => window.print()}><ArrowDownLeft size={15} /> Export / print</button></div>
       {invoices.length === 0 ? <EmptyState title={search ? "No invoices found" : "No invoices in this view"} description={search ? "Try a different search or status filter." : "Create your first invoice and it’ll show up here."} action={!search && <button className="button button-primary" onClick={onNew}><Plus size={16} /> Create invoice</button>} /> : <InvoiceTable invoices={invoices} onOpen={onOpen} />}
       <div className="table-footer"><span>Showing <strong>{invoices.length ? 1 : 0}–{invoices.length}</strong> of <strong>{invoices.length}</strong> invoices</span><div><button className="icon-button" aria-label="Previous page" disabled><ChevronLeft size={16} /></button><button className="icon-button" aria-label="Next page" disabled><ChevronRight size={16} /></button></div></div>
     </div>
@@ -963,6 +1158,92 @@ function CustomersPage({ customers, totalCount, search, onNew }: { customers: Cu
       <div className="table-footer"><span>Showing <strong>{customers.length}</strong> of <strong>{totalCount}</strong> customers</span></div>
     </div>
   </>;
+}
+
+function CustomerStatementsPage({ customers, invoices, payments, currency }: { customers: Customer[]; invoices: Invoice[]; payments: Payment[]; currency: string }) {
+  const [customerId, setCustomerId] = useState(customers[0]?.id ?? "");
+  const customer = customers.find((entry) => entry.id === customerId);
+  const issuedInvoices = invoices.filter((invoice) => invoice.customerId === customer?.id && !invoice.isDraft && !invoice.isVoid);
+  const invoiceIds = new Set(issuedInvoices.map((invoice) => invoice.id));
+  const customerPayments = payments.filter((payment) => invoiceIds.has(payment.invoiceId));
+  const totalBilled = formatCurrencyTotals(issuedInvoices.map((invoice) => ({ amountCents: invoice.totalCents, currency: invoice.currency })), currency);
+  const totalPaid = formatCurrencyTotals(customerPayments.map((payment) => ({ amountCents: payment.amountCents, currency: payment.currency })), currency);
+  const balanceDue = formatCurrencyTotals(issuedInvoices.map((invoice) => ({
+    amountCents: Math.max(0, invoice.totalCents - invoice.amountPaidCents - (invoice.creditedCents ?? 0)),
+    currency: invoice.currency,
+  })), currency);
+
+  return <>
+    <PageHeader eyebrow="CUSTOMER ACCOUNT" title="Customer statements" description="Review invoices, payments, and the remaining balance for a selected customer." action={<button className="button button-secondary" disabled={!customer} onClick={() => window.print()}><ArrowDownLeft size={15} /> Print statement</button>} />
+    <div className="panel listing-panel">
+      <label className="field customer-statement-select"><span>Customer</span><select value={customer?.id ?? ""} onChange={(event) => setCustomerId(event.target.value)} disabled={customers.length === 0}>
+        {customers.length === 0 && <option value="">No customers available</option>}
+        {customers.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}{entry.company ? ` · ${entry.company}` : ""}</option>)}
+      </select></label>
+      {!customer ? <EmptyState title="No customers available" description="Add a customer before generating a statement." /> : <>
+        <div className="mini-stats-row">
+          <div className="panel mini-stat"><span>Total invoiced</span><strong>{totalBilled}</strong></div>
+          <div className="panel mini-stat"><span>Payments received</span><strong>{totalPaid}</strong></div>
+          <div className="panel mini-stat"><span>Balance due</span><strong>{balanceDue}</strong></div>
+        </div>
+        <CustomerLedger customer={customer} invoices={issuedInvoices} payments={customerPayments} />
+      </>}
+    </div>
+  </>;
+}
+
+function CustomerTransactionsPage({ customers, invoices, payments }: { customers: Customer[]; invoices: Invoice[]; payments: Payment[] }) {
+  const [customerId, setCustomerId] = useState(customers[0]?.id ?? "");
+  const customer = customers.find((entry) => entry.id === customerId);
+  const issuedInvoices = invoices.filter((invoice) => invoice.customerId === customer?.id && !invoice.isDraft && !invoice.isVoid);
+  const invoiceIds = new Set(issuedInvoices.map((invoice) => invoice.id));
+  const customerPayments = payments.filter((payment) => invoiceIds.has(payment.invoiceId));
+
+  return <>
+    <PageHeader eyebrow="CUSTOMER ACCOUNT" title="Customer transactions" description="View the invoice and payment activity associated with a selected customer." />
+    <div className="panel listing-panel">
+      <label className="field customer-statement-select"><span>Customer</span><select value={customer?.id ?? ""} onChange={(event) => setCustomerId(event.target.value)} disabled={customers.length === 0}>
+        {customers.length === 0 && <option value="">No customers available</option>}
+        {customers.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}{entry.company ? ` · ${entry.company}` : ""}</option>)}
+      </select></label>
+      {!customer ? <EmptyState title="No customers available" description="Add a customer before viewing transactions." /> : <CustomerLedger customer={customer} invoices={issuedInvoices} payments={customerPayments} />}
+    </div>
+  </>;
+}
+
+function CustomerLedger({ customer, invoices, payments }: { customer: Customer; invoices: Invoice[]; payments: Payment[] }) {
+  const entries = [
+    ...invoices.map((invoice) => ({
+      id: invoice.id,
+      date: invoice.issueDate,
+      type: "Invoice",
+      reference: invoice.number,
+      debitCents: invoice.totalCents,
+      creditCents: 0,
+      currency: invoice.currency,
+      detail: getInvoiceStatus(invoice),
+    })),
+    ...payments.map((payment) => ({
+      id: payment.id,
+      date: payment.date,
+      type: "Payment",
+      reference: payment.invoiceNumber,
+      debitCents: 0,
+      creditCents: payment.amountCents,
+      currency: payment.currency,
+      detail: `${payment.method}${payment.reference && payment.reference !== "—" ? ` · ${payment.reference}` : ""}`,
+    })),
+  ].sort((left, right) => right.date.localeCompare(left.date));
+
+  return <div className="table-scroll"><table className="data-table">
+    <thead><tr><th>DATE</th><th>TYPE</th><th>REFERENCE</th><th>DETAILS</th><th>DEBIT</th><th>CREDIT</th></tr></thead>
+    <tbody>{entries.map((entry) => <tr key={`${entry.type}-${entry.id}`}>
+      <td>{formatDate(entry.date)}</td><td><span className="category-pill">{entry.type}</span></td><td>{entry.reference}</td><td>{entry.detail}</td>
+      <td>{entry.debitCents ? formatMoney(entry.debitCents, entry.currency) : "—"}</td>
+      <td>{entry.creditCents ? formatMoney(entry.creditCents, entry.currency) : "—"}</td>
+    </tr>)}</tbody>
+    {entries.length === 0 && <tbody><tr><td colSpan={6}><EmptyState title="No transactions yet" description={`${customer.name} does not have any issued invoices or payments.`} /></td></tr></tbody>}
+  </table></div>;
 }
 
 function ProductsPage({ products, totalCount, currency, search, onNew }: { products: Product[]; totalCount: number; currency: string; search: string; onNew: () => void }) {

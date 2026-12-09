@@ -23,6 +23,16 @@ export type InvoiceItem = {
   description: string;
   quantity: number;
   unitPriceCents: number;
+  discountCents?: number;
+  taxRateBps?: number;
+};
+
+export type InvoicePhoto = {
+  id: string;
+  name: string;
+  mimeType: string;
+  url: string;
+  createdAt?: string;
 };
 
 export type Invoice = {
@@ -35,6 +45,7 @@ export type Invoice = {
   dueDate: string;
   items: InvoiceItem[];
   subtotalCents: number;
+  discountCents?: number;
   taxRateBps: number;
   taxCents: number;
   totalCents: number;
@@ -44,7 +55,16 @@ export type Invoice = {
   notes: string;
   templateId?: string | null;
   templateName?: string | null;
-  templateConfig?: { primaryColor?: string; footerNote?: string } | null;
+  templateConfig?: {
+    primaryColor?: string;
+    footerNote?: string;
+    layout?: "classic" | "centered" | "compact" | "modern";
+    backgroundColor?: string;
+    tableHeaderColor?: string;
+    totalColor?: string;
+    shape?: "none" | "top-rule" | "corner";
+    showLogo?: boolean;
+  } | null;
   deliveryNoteId?: string | null;
   deliveryNoteNumber?: string | null;
   isDraft: boolean;
@@ -93,6 +113,10 @@ export type AppSettings = {
   logoUrl?: string | null;
   letterheadUrl?: string | null;
   letterheadMimeType?: string | null;
+  signatureUrl?: string | null;
+  signatureMimeType?: string | null;
+  stampUrl?: string | null;
+  stampMimeType?: string | null;
 };
 
 export type DeliveryNoteInput = {
@@ -117,9 +141,23 @@ export type InvoiceStatus = "Paid" | "Pending" | "Overdue" | "Draft" | "Void";
 export type View =
   | "Dashboard"
   | "Invoices"
+  | "Create Invoice"
+  | "All Invoices"
+  | "Draft Invoices"
+  | "Sent Invoices"
+  | "Paid Invoices"
+  | "Unpaid Invoices"
+  | "Overdue Invoices"
+  | "Cancelled Invoices"
+  | "Invoice Designer"
   | "Customers"
+  | "Add Customer"
+  | "Customer Statements"
+  | "Customer Transactions"
   | "Products"
+  | "Add Product"
   | "Payments"
+  | "Record Payment"
   | "Adjustments"
   | "Proformas"
   | "Quotations"

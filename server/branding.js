@@ -52,7 +52,7 @@ function detectImageMimeType(image, maxBytes, label) {
     throw new RangeError(`Choose a ${label} smaller than ${Math.floor(maxBytes / (1024 * 1024))} MB.`);
   }
   const signature = signatures.find((candidate) => candidate.matches(image));
-  if (!signature) throw new TypeError("Use a valid PNG or JPEG logo image.");
+  if (!signature) throw new TypeError(`Use a valid PNG or JPEG ${label}.`);
   const dimensions = signature.dimensions(image);
   if (!dimensions) throw new TypeError("The logo image is incomplete or invalid.");
   assertDimensions(dimensions.width, dimensions.height);
@@ -61,6 +61,10 @@ function detectImageMimeType(image, maxBytes, label) {
 
 export function detectLogoMimeType(image) {
   return detectImageMimeType(image, maxLogoBytes, "logo image");
+}
+
+export function detectInvoicePhotoMimeType(image) {
+  return detectImageMimeType(image, maxLogoBytes, "invoice photo");
 }
 
 export async function detectLetterheadMimeType(content) {

@@ -1,6 +1,9 @@
 import { useRef, useState } from "react";
 import { ImagePlus, LayoutTemplate, Trash2 } from "lucide-react";
-import { removeBusinessLetterhead, removeBusinessLogo, updateBusinessSettings, uploadBusinessLetterhead, uploadBusinessLogo } from "../lib/api";
+import {
+  removeBusinessInvoiceAsset, removeBusinessLetterhead, removeBusinessLogo, updateBusinessSettings,
+  uploadBusinessInvoiceAsset, uploadBusinessLetterhead, uploadBusinessLogo,
+} from "../lib/api";
 import type { AppSettings } from "../types";
 
 const layouts: { id: NonNullable<AppSettings["invoiceLayout"]>; name: string; description: string }[] = [
@@ -20,10 +23,69 @@ type Props = {
 export default function BusinessBranding({ settings, serverMode, canManage, onChange }: Props) {
   const fileInput = useRef<HTMLInputElement>(null);
   const letterheadInput = useRef<HTMLInputElement>(null);
+  const signatureInput = useRef<HTMLInputElement>(null);
+  const stampInput = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const selectedLayout = settings.invoiceLayout ?? "classic";
+
+  async function selectInvoiceAsset(asset: "signature" | "stamp", file?: File) {
+    if (!file) return;
+    setError("");
+    setNotice("");
+    if (!["image/png", "image/jpeg"].includes(file.type)) {
+      setError("Choose a PNG or JPEG image for the signature or stamp.");
+      return;
+    }
+    if (file.size === 0 || file.size > 512 * 1024) {
+      setError("A signature or stamp image must be smaller than 512 KB.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const urlKey = asset === "signature" ? "signatureUrl" : "stampUrl";
+      const mimeKey = asset === "signature" ? "signatureMimeType" : "stampMimeType";
+      if (serverMode) {
+        const result = await uploadBusinessInvoiceAsset(asset, file);
+        onChange({ ...settings, [urlKey]: `${result.assetUrl}?v=${Date.now()}`, [mimeKey]: result.mimeType });
+      } else {
+        const assetUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.addEventListener("load", () => {
+            if (typeof reader.result === "string") resolve(reader.result);
+            else reject(new Error(`Could not read the business ${asset} image.`));
+          });
+          reader.addEventListener("error", () => reject(new Error(`Could not read the business ${asset} image.`)));
+          reader.readAsDataURL(file);
+        });
+        onChange({ ...settings, [urlKey]: assetUrl, [mimeKey]: file.type });
+      }
+      setNotice(`Business ${asset} uploaded. It will appear on new invoices.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : `Could not save the business ${asset}.`);
+    } finally {
+      setBusy(false);
+      if (asset === "signature" && signatureInput.current) signatureInput.current.value = "";
+      if (asset === "stamp" && stampInput.current) stampInput.current.value = "";
+    }
+  }
+
+  async function removeInvoiceAsset(asset: "signature" | "stamp") {
+    setError("");
+    setNotice("");
+    setBusy(true);
+    try {
+      if (serverMode) await removeBusinessInvoiceAsset(asset);
+      if (asset === "signature") onChange({ ...settings, signatureUrl: null, signatureMimeType: null });
+      else onChange({ ...settings, stampUrl: null, stampMimeType: null });
+      setNotice(`Business ${asset} removed.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : `Could not remove the business ${asset}.`);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function selectLogo(file?: File) {
     if (!file) return;
@@ -152,6 +214,20 @@ export default function BusinessBranding({ settings, serverMode, canManage, onCh
           <button type="button" className="button button-secondary" disabled={busy || !canManage} onClick={() => fileInput.current?.click()}><ImagePlus size={15} /> {settings.logoUrl ? "Replace logo" : "Upload logo"}</button>
           {settings.logoUrl && <button type="button" className="icon-button danger-icon" aria-label="Remove business logo" disabled={busy || !canManage} onClick={() => void removeLogo()}><Trash2 size={16} /></button>}
         </div>
+        {(["signature", "stamp"] as const).map((asset) => {
+          const url = asset === "signature" ? settings.signatureUrl : settings.stampUrl;
+          const inputRef = asset === "signature" ? signatureInput : stampInput;
+          return <div className="branding-logo-control branding-invoice-asset-control" key={asset}>
+            <div className="branding-copy">
+              <strong>Business {asset}</strong>
+              <span>Upload a transparent PNG or JPEG (up to 512 KB). It is included in new invoices and their generated PDFs.</span>
+            </div>
+            {url ? <img className="branding-logo-thumbnail" src={url} alt={`Current business ${asset}`} /> : <span className="branding-logo-placeholder"><ImagePlus size={19} /></span>}
+            <input ref={inputRef} className="visually-hidden-file" type="file" accept="image/png,image/jpeg" aria-label={`Upload business ${asset}`} disabled={busy || !canManage} onChange={(event) => void selectInvoiceAsset(asset, event.target.files?.[0])} />
+            <button type="button" className="button button-secondary" disabled={busy || !canManage} onClick={() => inputRef.current?.click()}><ImagePlus size={15} /> {url ? "Replace" : "Upload"}</button>
+            {url && <button type="button" className="icon-button danger-icon" aria-label={`Remove business ${asset}`} disabled={busy || !canManage} onClick={() => void removeInvoiceAsset(asset)}><Trash2 size={16} /></button>}
+          </div>;
+        })}
         <div className="branding-letterhead-control">
           <div className="branding-copy">
             <strong>Use a complete letterhead instead</strong>

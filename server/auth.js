@@ -73,9 +73,10 @@ function clearSessionCookie(response) {
   });
 }
 
-async function createSession(connection, userId, tenantId) {
+async function createSession(connection, userId, tenantId, rememberMe = false) {
   const token = randomBytes(32).toString("base64url");
-  const expiresAt = new Date(Date.now() + config.sessionTtlHours * 60 * 60 * 1000);
+  const ttlHours = rememberMe ? 30 * 24 : config.sessionTtlHours;
+  const expiresAt = new Date(Date.now() + ttlHours * 60 * 60 * 1000);
   await connection.execute(
     "INSERT INTO sessions (id, user_id, active_tenant_id, token_hash, expires_at) VALUES (?, ?, ?, ?, ?)",
     [randomUUID(), userId, tenantId, hashToken(token), expiresAt],
@@ -122,7 +123,7 @@ router.post("/login", loginAttempts, async (request, response) => {
 
   const memberships = await getMemberships(user.id);
   if (memberships.length === 0) throw new HttpError(403, "NO_BUSINESS_ACCESS", "This account does not belong to an active business.");
-  const session = await inTransaction((connection) => createSession(connection, user.id, memberships[0].id));
+  const session = await inTransaction((connection) => createSession(connection, user.id, memberships[0].id, input.rememberMe));
   setSessionCookie(response, session.token, session.expiresAt);
   response.json({
     data: {
@@ -137,6 +138,7 @@ router.post("/mfa/verify", mfaAttempts, async (request, response) => {
   const input = z.object({
     challengeToken: z.string().regex(/^[A-Za-z0-9_-]{40,60}$/),
     code: z.string().trim().min(6).max(20),
+    rememberMe: z.boolean().optional().default(false),
   }).parse(request.body);
   const session = await inTransaction(async (connection) => {
     const [rows] = await connection.execute(
@@ -154,7 +156,7 @@ router.post("/mfa/verify", mfaAttempts, async (request, response) => {
     await connection.execute("UPDATE mfa_challenges SET consumed_at = UTC_TIMESTAMP(3) WHERE id = ?", [user.challenge_id]);
     const memberships = await getMemberships(user.user_id);
     if (memberships.length === 0) throw new HttpError(403, "NO_BUSINESS_ACCESS", "This account does not belong to an active business.");
-    const created = await createSession(connection, user.user_id, memberships[0].id);
+    const created = await createSession(connection, user.user_id, memberships[0].id, input.rememberMe);
     return { ...created, user: { id: user.user_id, email: user.email, fullName: user.full_name }, memberships };
   });
   setSessionCookie(response, session.token, session.expiresAt);

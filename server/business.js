@@ -4,9 +4,10 @@ import express, { Router } from "express";
 import { z } from "zod";
 import { writeAudit } from "./audit.js";
 import { pool, inTransaction } from "./db.js";
-import { businessUserSchema, calculateExpenseTax, calculateInvoice, createInvoiceSchema, customerSchema, expenseSchema, paymentSchema, productSchema, supplierSchema, tenantSettingsSchema } from "./domain.js";
+import { businessUserSchema, calculateExpenseTax, calculateInvoice, createInvoiceSchema, customerSchema, expenseSchema, invoiceDesignConfigSchema, paymentSchema, productSchema, supplierSchema, tenantSettingsSchema } from "./domain.js";
 import { HttpError } from "./errors.js";
-import { detectLetterheadMimeType, detectLogoMimeType } from "./branding.js";
+import { detectInvoicePhotoMimeType, detectLetterheadMimeType, detectLogoMimeType } from "./branding.js";
+import { imageFromSnapshot, snapshotImage } from "./invoice-assets.js";
 import { createDeliveryNotePdf, createInvoicePdf, createReceiptPdf } from "./pdf.js";
 import { addDays } from "./recurring-domain.js";
 import { assertInvoiceCapacity, requirePlanFeature } from "./subscriptions.js";
@@ -14,6 +15,7 @@ import { requireBusinessAdmin, requirePermission } from "./tenant.js";
 
 const router = Router();
 const uuidSchema = z.string().uuid();
+const maxInvoicePhotos = 5;
 const listQuerySchema = z.object({
   search: z.string().trim().max(120).optional().default(""),
   limit: z.coerce.number().int().min(1).max(100).default(50),
@@ -220,6 +222,10 @@ router.get("/tenants/current", requirePermission("business:read"), async (reques
             IF(invoice_logo IS NULL, NULL, '/api/v1/tenants/current/logo') AS logoUrl,
             IF(invoice_letterhead IS NULL, NULL, '/api/v1/tenants/current/letterhead') AS letterheadUrl,
             invoice_letterhead_mime_type AS letterheadMimeType,
+            IF(invoice_signature IS NULL, NULL, '/api/v1/tenants/current/signature') AS signatureUrl,
+            invoice_signature_mime_type AS signatureMimeType,
+            IF(invoice_stamp IS NULL, NULL, '/api/v1/tenants/current/stamp') AS stampUrl,
+            invoice_stamp_mime_type AS stampMimeType,
             created_at AS createdAt
      FROM tenants WHERE id = ? LIMIT 1`,
     [request.tenant.id],
@@ -276,6 +282,10 @@ router.patch("/tenants/current", requirePermission("business:update"), async (re
             IF(invoice_logo IS NULL, NULL, '/api/v1/tenants/current/logo') AS logoUrl,
             IF(invoice_letterhead IS NULL, NULL, '/api/v1/tenants/current/letterhead') AS letterheadUrl,
             invoice_letterhead_mime_type AS letterheadMimeType,
+            IF(invoice_signature IS NULL, NULL, '/api/v1/tenants/current/signature') AS signatureUrl,
+            invoice_signature_mime_type AS signatureMimeType,
+            IF(invoice_stamp IS NULL, NULL, '/api/v1/tenants/current/stamp') AS stampUrl,
+            invoice_stamp_mime_type AS stampMimeType,
             created_at AS createdAt
      FROM tenants WHERE id = ? LIMIT 1`,
     [request.tenant.id],
@@ -399,11 +409,83 @@ router.delete("/tenants/current/letterhead", requirePermission("business:update"
   response.status(204).end();
 });
 
-const invoiceTemplateSchema = z.object({
+for (const asset of [
+  { name: "signature", column: "invoice_signature", mimeColumn: "invoice_signature_mime_type" },
+  { name: "stamp", column: "invoice_stamp", mimeColumn: "invoice_stamp_mime_type" },
+]) {
+  router.get(`/tenants/current/${asset.name}`, requirePermission("business:read"), async (request, response) => {
+    const [rows] = await pool.execute(
+      `SELECT ${asset.column} AS content, ${asset.mimeColumn} AS mimeType FROM tenants WHERE id = ? LIMIT 1`,
+      [request.tenant.id],
+    );
+    const image = rows[0];
+    if (!image?.content) throw new HttpError(404, `BUSINESS_${asset.name.toUpperCase()}_NOT_FOUND`, `This business has not uploaded a ${asset.name}.`);
+    response.set({
+      "Cache-Control": "private, no-store",
+      "Content-Security-Policy": "default-src 'none'; sandbox",
+      "X-Content-Type-Options": "nosniff",
+    }).type(image.mimeType).send(image.content);
+  });
+
+  router.put(
+    `/tenants/current/${asset.name}`,
+    requirePermission("business:update"),
+    express.raw({ type: () => true, limit: "2mb" }),
+    async (request, response) => {
+      let mimeType;
+      try {
+        mimeType = detectLogoMimeType(request.body);
+      } catch (error) {
+        throw new HttpError(400, `INVALID_BUSINESS_${asset.name.toUpperCase()}`, error.message);
+      }
+      await inTransaction(async (connection) => {
+        await connection.execute(
+          `UPDATE tenants SET ${asset.column} = ?, ${asset.mimeColumn} = ? WHERE id = ?`,
+          [request.body, mimeType, request.tenant.id],
+        );
+        await writeAudit(connection, {
+          tenantId: request.tenant.id, userId: request.auth.userId,
+          action: `tenant.${asset.name}_updated`, entityType: "tenant", entityId: request.tenant.id,
+          details: { mimeType, sizeBytes: request.body.length },
+        });
+      });
+      response.json({ data: { assetUrl: `/api/v1/tenants/current/${asset.name}`, mimeType } });
+    },
+  );
+
+  router.delete(`/tenants/current/${asset.name}`, requirePermission("business:update"), async (request, response) => {
+    await inTransaction(async (connection) => {
+      const [result] = await connection.execute(
+        `UPDATE tenants SET ${asset.column} = NULL, ${asset.mimeColumn} = NULL WHERE id = ?`,
+        [request.tenant.id],
+      );
+      if (result.affectedRows !== 1) throw new HttpError(404, "BUSINESS_NOT_FOUND", "Business not found.");
+      await writeAudit(connection, {
+        tenantId: request.tenant.id, userId: request.auth.userId,
+        action: `tenant.${asset.name}_removed`, entityType: "tenant", entityId: request.tenant.id,
+      });
+    });
+    response.status(204).end();
+  });
+}
+
+const invoiceTemplateSchema = invoiceDesignConfigSchema.extend({
   name: z.string().trim().min(2).max(120),
-  primaryColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#6385ff"),
-  footerNote: z.string().trim().max(500).default("Thank you for your business."),
 });
+
+function normalizeTemplateConfig(input) {
+  const primaryColor = input.primaryColor ?? "#6385ff";
+  return {
+    primaryColor,
+    footerNote: input.footerNote ?? "Thank you for your business.",
+    layout: input.layout ?? "classic",
+    backgroundColor: input.backgroundColor ?? "#ffffff",
+    tableHeaderColor: input.tableHeaderColor ?? primaryColor,
+    totalColor: input.totalColor ?? primaryColor,
+    shape: input.shape ?? "none",
+    showLogo: input.showLogo ?? true,
+  };
+}
 
 function parseTemplateConfig(config) {
   return typeof config === "string" ? JSON.parse(config) : config;
@@ -468,14 +550,14 @@ router.get("/invoice-templates", requirePermission("business:read"), async (requ
     [request.tenant.id],
   );
   response.json({
-    data: rows.map((row) => ({ ...row, config: parseTemplateConfig(row.config), isDefault: Boolean(row.isDefault) })),
+    data: rows.map((row) => ({ ...row, config: normalizeTemplateConfig(parseTemplateConfig(row.config)), isDefault: Boolean(row.isDefault) })),
   });
 });
 
 router.post("/invoice-templates", requirePermission("business:update"), async (request, response) => {
   const input = invoiceTemplateSchema.extend({ isDefault: z.boolean().optional().default(false) }).parse(request.body);
   const id = randomUUID();
-  const config = { primaryColor: input.primaryColor, footerNote: input.footerNote };
+  const config = normalizeTemplateConfig(input);
   let isDefault = input.isDefault;
   await inTransaction(async (connection) => {
     await connection.execute("SELECT id FROM tenants WHERE id = ? FOR UPDATE", [request.tenant.id]);
@@ -500,7 +582,7 @@ router.post("/invoice-templates", requirePermission("business:update"), async (r
 router.patch("/invoice-templates/:id", requirePermission("business:update"), async (request, response) => {
   const id = routeId(request.params.id);
   const input = invoiceTemplateSchema.extend({ isDefault: z.boolean() }).parse(request.body);
-  const config = { primaryColor: input.primaryColor, footerNote: input.footerNote };
+  const config = normalizeTemplateConfig(input);
   await inTransaction(async (connection) => {
     await connection.execute("SELECT id FROM tenants WHERE id = ? FOR UPDATE", [request.tenant.id]);
     const [templates] = await connection.execute(
@@ -757,11 +839,132 @@ router.get("/invoices/:id", requirePermission("invoices:read"), async (request, 
   response.json({ data: serializeInvoice({ ...row, templateName: row.template_name }) });
 });
 
+router.get("/invoices/:id/photos", requirePermission("invoices:read"), async (request, response) => {
+  const invoiceId = routeId(request.params.id);
+  const [invoices] = await pool.execute(
+    "SELECT id FROM invoices WHERE tenant_id = ? AND id = ? LIMIT 1",
+    [request.tenant.id, invoiceId],
+  );
+  if (!invoices.length) throw new HttpError(404, "INVOICE_NOT_FOUND", "Invoice not found.");
+  const [photos] = await pool.execute(
+    `SELECT id, file_name AS name, mime_type AS mimeType, created_at AS createdAt
+     FROM invoice_photos WHERE tenant_id = ? AND invoice_id = ? ORDER BY created_at, id`,
+    [request.tenant.id, invoiceId],
+  );
+  response.json({
+    data: photos.map((photo) => ({
+      ...photo,
+      url: `/api/v1/invoices/${invoiceId}/photos/${photo.id}`,
+    })),
+  });
+});
+
+router.post(
+  "/invoices/:id/photos",
+  requirePermission("invoices:write"),
+  express.raw({ type: () => true, limit: "2mb" }),
+  async (request, response) => {
+    const invoiceId = routeId(request.params.id);
+    let mimeType;
+    try {
+      mimeType = detectInvoicePhotoMimeType(request.body);
+    } catch (error) {
+      throw new HttpError(400, "INVALID_INVOICE_PHOTO", error.message);
+    }
+    if (request.get("content-type")?.split(";")[0].trim().toLowerCase() !== mimeType) {
+      throw new HttpError(415, "INVOICE_PHOTO_TYPE_MISMATCH", "The uploaded file type does not match its image content.");
+    }
+    const rawName = typeof request.query.name === "string" ? request.query.name : "";
+    const fileName = rawName.replace(/[\u0000-\u001f\u007f/\\]/g, "_").trim().slice(0, 180) || "Invoice photo";
+    const photoId = randomUUID();
+    await inTransaction(async (connection) => {
+      const [invoices] = await connection.execute(
+        "SELECT status FROM invoices WHERE tenant_id = ? AND id = ? FOR UPDATE",
+        [request.tenant.id, invoiceId],
+      );
+      if (!invoices.length) throw new HttpError(404, "INVOICE_NOT_FOUND", "Invoice not found.");
+      if (invoices[0].status !== "draft") throw new HttpError(409, "INVOICE_NOT_DRAFT", "Photos can only be added to a draft invoice.");
+      const [counts] = await connection.execute(
+        "SELECT COUNT(*) AS photoCount FROM invoice_photos WHERE tenant_id = ? AND invoice_id = ?",
+        [request.tenant.id, invoiceId],
+      );
+      if (Number(counts[0].photoCount) >= maxInvoicePhotos) {
+        throw new HttpError(409, "INVOICE_PHOTO_LIMIT", `An invoice can have at most ${maxInvoicePhotos} photos.`);
+      }
+      await connection.execute(
+        `INSERT INTO invoice_photos (id, tenant_id, invoice_id, file_name, mime_type, photo_data)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [photoId, request.tenant.id, invoiceId, fileName, mimeType, request.body],
+      );
+      await writeAudit(connection, {
+        tenantId: request.tenant.id,
+        userId: request.auth.userId,
+        action: "invoice.photo_added",
+        entityType: "invoice",
+        entityId: invoiceId,
+        details: { photoId, fileName, mimeType, sizeBytes: request.body.length },
+      });
+    });
+    response.status(201).json({
+      data: {
+        id: photoId,
+        name: fileName,
+        mimeType,
+        url: `/api/v1/invoices/${invoiceId}/photos/${photoId}`,
+      },
+    });
+  },
+);
+
+router.get("/invoices/:id/photos/:photoId", requirePermission("invoices:read"), async (request, response) => {
+  const invoiceId = routeId(request.params.id);
+  const photoId = routeId(request.params.photoId);
+  const [rows] = await pool.execute(
+    `SELECT mime_type AS mimeType, photo_data AS content
+     FROM invoice_photos WHERE tenant_id = ? AND invoice_id = ? AND id = ? LIMIT 1`,
+    [request.tenant.id, invoiceId, photoId],
+  );
+  if (!rows.length) throw new HttpError(404, "INVOICE_PHOTO_NOT_FOUND", "Invoice photo not found.");
+  response.set({
+    "Cache-Control": "private, no-store",
+    "Content-Security-Policy": "default-src 'none'; sandbox",
+    "X-Content-Type-Options": "nosniff",
+  }).type(rows[0].mimeType).send(rows[0].content);
+});
+
+router.delete("/invoices/:id/photos/:photoId", requirePermission("invoices:write"), async (request, response) => {
+  const invoiceId = routeId(request.params.id);
+  const photoId = routeId(request.params.photoId);
+  await inTransaction(async (connection) => {
+    const [invoices] = await connection.execute(
+      "SELECT status FROM invoices WHERE tenant_id = ? AND id = ? FOR UPDATE",
+      [request.tenant.id, invoiceId],
+    );
+    if (!invoices.length) throw new HttpError(404, "INVOICE_NOT_FOUND", "Invoice not found.");
+    if (invoices[0].status !== "draft") throw new HttpError(409, "INVOICE_NOT_DRAFT", "Photos can only be removed from a draft invoice.");
+    const [result] = await connection.execute(
+      "DELETE FROM invoice_photos WHERE tenant_id = ? AND invoice_id = ? AND id = ?",
+      [request.tenant.id, invoiceId, photoId],
+    );
+    if (result.affectedRows !== 1) throw new HttpError(404, "INVOICE_PHOTO_NOT_FOUND", "Invoice photo not found.");
+    await writeAudit(connection, {
+      tenantId: request.tenant.id,
+      userId: request.auth.userId,
+      action: "invoice.photo_removed",
+      entityType: "invoice",
+      entityId: invoiceId,
+      details: { photoId },
+    });
+  });
+  response.status(204).end();
+});
+
 router.get("/invoices/:id/pdf", requirePermission("invoices:read"), async (request, response) => {
   const id = routeId(request.params.id);
   const [rows] = await pool.execute(
     `SELECT i.*, t.invoice_logo, t.invoice_logo_mime_type, t.invoice_letterhead,
-            t.invoice_letterhead_mime_type, t.invoice_layout,
+            t.invoice_letterhead_mime_type, t.invoice_layout, t.invoice_signature,
+            t.invoice_signature_mime_type, t.invoice_stamp, t.invoice_stamp_mime_type,
             c.name AS customer_name, c.company AS customer_company, c.email AS customer_email,
             c.phone AS customer_phone, c.billing_address AS customer_address, c.kra_pin AS customer_kra_pin,
             COALESCE((SELECT SUM(cn.amount_cents) FROM credit_notes cn
@@ -774,9 +977,15 @@ router.get("/invoices/:id/pdf", requirePermission("invoices:read"), async (reque
   );
   const row = rows[0];
   if (!row) throw new HttpError(404, "INVOICE_NOT_FOUND", "Invoice not found.");
+  const [photos] = await pool.execute(
+    `SELECT file_name AS name, photo_data AS content
+     FROM invoice_photos WHERE tenant_id = ? AND invoice_id = ? ORDER BY created_at, id`,
+    [request.tenant.id, id],
+  );
   let snapshot = row.issued_snapshot;
   if (typeof snapshot === "string") snapshot = JSON.parse(snapshot);
   const savedInvoice = snapshot?.invoice ?? {};
+  const savedBusiness = snapshot?.business ?? {};
   const items = savedInvoice.items ?? await invoiceItems(request.tenant.id, id);
   const invoice = {
     business: {
@@ -790,7 +999,11 @@ router.get("/invoices/:id/pdf", requirePermission("invoices:read"), async (reque
       logoMimeType: row.invoice_logo_mime_type,
       letterhead: row.invoice_letterhead,
       letterheadMimeType: row.invoice_letterhead_mime_type,
-      invoiceLayout: snapshot?.business?.invoiceLayout ?? row.invoice_layout,
+      signature: Object.hasOwn(savedBusiness, "signature") ? imageFromSnapshot(savedBusiness.signature) : row.invoice_signature,
+      signatureMimeType: Object.hasOwn(savedBusiness, "signature") ? savedBusiness.signature?.mimeType ?? null : row.invoice_signature_mime_type,
+      stamp: Object.hasOwn(savedBusiness, "stamp") ? imageFromSnapshot(savedBusiness.stamp) : row.invoice_stamp,
+      stampMimeType: Object.hasOwn(savedBusiness, "stamp") ? savedBusiness.stamp?.mimeType ?? null : row.invoice_stamp_mime_type,
+      invoiceLayout: savedBusiness.invoiceLayout ?? row.invoice_layout,
     },
     customer: snapshot?.customer ?? {
       name: row.customer_name,
@@ -819,6 +1032,7 @@ router.get("/invoices/:id/pdf", requirePermission("invoices:read"), async (reque
     notes: row.notes,
     terms: row.terms,
     items,
+    photos,
   };
   const pdf = await createInvoicePdf(invoice);
   const filename = `${String(row.invoice_number).replace(/[^A-Za-z0-9._-]/g, "-")}.pdf`;
@@ -1192,8 +1406,11 @@ router.post("/quotations/:id/convert", requirePermission("invoices:write"), requ
   const quotationId = routeId(request.params.id);
   const invoice = await inTransaction(async (connection) => {
     const [quotations] = await connection.execute(
-      `SELECT q.*, c.name AS customer_name, c.email AS customer_email
+      `SELECT q.*, c.name AS customer_name, c.email AS customer_email,
+              t.invoice_signature, t.invoice_signature_mime_type,
+              t.invoice_stamp, t.invoice_stamp_mime_type
        FROM quotations q INNER JOIN customers c ON c.tenant_id = q.tenant_id AND c.id = q.customer_id
+       INNER JOIN tenants t ON t.id = q.tenant_id
        WHERE q.tenant_id = ? AND q.id = ? FOR UPDATE`,
       [request.tenant.id, quotationId],
     );
@@ -1210,7 +1427,11 @@ router.post("/quotations/:id/convert", requirePermission("invoices:write"), requ
     const issueDate = new Date().toISOString().slice(0, 10);
     const invoiceNumber = await getNextInvoiceNumber(connection, request.tenant.id, Number(issueDate.slice(0, 4)), request.tenant.invoice_prefix);
     const snapshot = {
-      business: { name: request.tenant.name, email: request.tenant.email, phone: request.tenant.phone, address: request.tenant.address },
+      business: {
+        name: request.tenant.name, email: request.tenant.email, phone: request.tenant.phone, address: request.tenant.address,
+        signature: snapshotImage(quotation.invoice_signature, quotation.invoice_signature_mime_type),
+        stamp: snapshotImage(quotation.invoice_stamp, quotation.invoice_stamp_mime_type),
+      },
       customer: { name: quotation.customer_name, email: quotation.customer_email },
       invoice: {
         invoiceNumber, issueDate, dueDate: quotation.expiry_date, currency: quotation.currency,
@@ -1726,19 +1947,31 @@ router.post("/invoices", requirePermission("invoices:write"), async (request, re
         );
       if (input.templateId && !templates.length) throw new HttpError(404, "TEMPLATE_NOT_FOUND", "Invoice template not found in this business.");
       const template = templates[0] ?? null;
-      const templateConfig = template ? parseTemplateConfig(template.config) : null;
+      const baseTemplateConfig = template ? parseTemplateConfig(template.config) : {};
+      const templateConfig = template || input.templateConfig
+        ? { ...baseTemplateConfig, ...(input.templateConfig ?? {}) }
+        : null;
       const id = randomUUID();
       const issueDate = input.issueDate ?? new Date().toISOString().slice(0, 10);
       const year = Number(issueDate.slice(0, 4));
       const invoiceNumber = await getNextInvoiceNumber(connection, request.tenant.id, year, request.tenant.invoice_prefix);
       const currency = input.currency ?? request.tenant.currency;
       const status = input.issueNow ? "issued" : "draft";
+      const [assetRows] = input.issueNow
+        ? await connection.execute(
+          "SELECT invoice_signature, invoice_signature_mime_type, invoice_stamp, invoice_stamp_mime_type FROM tenants WHERE id = ? FOR SHARE",
+          [request.tenant.id],
+        )
+        : [[]];
+      const businessAssets = assetRows[0] ?? {};
       const snapshot = input.issueNow ? {
         business: {
           name: request.tenant.name,
           email: request.tenant.email,
           phone: request.tenant.phone,
           address: request.tenant.address,
+          signature: snapshotImage(businessAssets.invoice_signature, businessAssets.invoice_signature_mime_type),
+          stamp: snapshotImage(businessAssets.invoice_stamp, businessAssets.invoice_stamp_mime_type),
         },
         customer: {
           name: customer.name,
@@ -1749,7 +1982,7 @@ router.post("/invoices", requirePermission("invoices:write"), async (request, re
           kraPin: customer.kra_pin,
         },
         invoice: { invoiceNumber, issueDate, dueDate: input.dueDate, currency, ...calculated },
-        template: template ? { id: template.id, name: template.name, config: templateConfig } : null,
+        template: templateConfig ? { id: template?.id ?? null, name: template?.name ?? null, config: templateConfig } : null,
       } : null;
 
       await connection.execute(
@@ -1795,13 +2028,93 @@ router.post("/invoices", requirePermission("invoices:write"), async (request, re
   response.status(201).json({ data: invoice });
 });
 
+router.patch("/invoices/:id", requirePermission("invoices:write"), async (request, response) => {
+  const id = routeId(request.params.id);
+  const input = createInvoiceSchema.parse(request.body);
+  const updated = await inTransaction(async (connection) => {
+    const [existing] = await connection.execute(
+      "SELECT id, status, invoice_number FROM invoices WHERE tenant_id = ? AND id = ? FOR UPDATE",
+      [request.tenant.id, id],
+    );
+    if (!existing.length) throw new HttpError(404, "INVOICE_NOT_FOUND", "Invoice not found in this business.");
+    if (existing[0].status !== "draft") throw new HttpError(409, "INVOICE_NOT_EDITABLE", "Only draft invoices can be edited. Use an adjustment note for an issued invoice.");
+
+    const [customers] = await connection.execute(
+      `SELECT id, name, company, email, phone, billing_address, kra_pin
+       FROM customers WHERE tenant_id = ? AND id = ? AND archived_at IS NULL FOR UPDATE`,
+      [request.tenant.id, input.customerId],
+    );
+    if (!customers.length) throw new HttpError(404, "CUSTOMER_NOT_FOUND", "Customer not found in this business.");
+    const customer = customers[0];
+    let calculated;
+    try {
+      calculated = calculateInvoice(input.items, input.discountCents, input.taxRateBps ?? request.tenant.tax_rate_bps);
+    } catch (error) {
+      if (error instanceof RangeError) throw new HttpError(400, "INVALID_TOTAL", error.message);
+      throw error;
+    }
+
+    const [templates] = input.templateId
+      ? await connection.execute(
+        "SELECT id, name, config FROM invoice_templates WHERE tenant_id = ? AND id = ? LIMIT 1",
+        [request.tenant.id, input.templateId],
+      )
+      : await connection.execute(
+        "SELECT id, name, config FROM invoice_templates WHERE tenant_id = ? AND is_default = TRUE ORDER BY created_at ASC LIMIT 1",
+        [request.tenant.id],
+      );
+    if (input.templateId && !templates.length) throw new HttpError(404, "TEMPLATE_NOT_FOUND", "Invoice template not found in this business.");
+    const template = templates[0] ?? null;
+    const baseConfig = template ? normalizeTemplateConfig(parseTemplateConfig(template.config)) : {};
+    const templateConfig = template || input.templateConfig
+      ? { ...baseConfig, ...(input.templateConfig ?? {}) }
+      : null;
+    const issueDate = input.issueDate ?? new Date().toISOString().slice(0, 10);
+    const currency = input.currency ?? request.tenant.currency;
+    await connection.execute(
+      `UPDATE invoices
+       SET customer_id = ?, template_id = ?, template_name_snapshot = ?, template_config_snapshot = ?,
+           currency = ?, issue_date = ?, due_date = ?, subtotal_cents = ?, discount_cents = ?,
+           tax_rate_bps = ?, tax_cents = ?, total_cents = ?, notes = ?, terms = ?
+       WHERE tenant_id = ? AND id = ?`,
+      [customer.id, template?.id ?? null, template?.name ?? null, templateConfig ? JSON.stringify(templateConfig) : null,
+        currency, issueDate, input.dueDate, calculated.subtotalCents, calculated.discountCents,
+        input.taxRateBps ?? request.tenant.tax_rate_bps, calculated.taxCents, calculated.totalCents,
+        input.notes || null, input.terms || null, request.tenant.id, id],
+    );
+    await connection.execute("DELETE FROM invoice_items WHERE tenant_id = ? AND invoice_id = ?", [request.tenant.id, id]);
+    for (let index = 0; index < calculated.items.length; index += 1) {
+      const item = calculated.items[index];
+      const source = input.items[index];
+      await connection.execute(
+        `INSERT INTO invoice_items
+         (id, tenant_id, invoice_id, product_id, description, quantity, unit_price_cents, discount_cents, tax_rate_bps, line_total_cents)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [randomUUID(), request.tenant.id, id, source.productId ?? null, item.description, item.quantity,
+          item.unitPriceCents, item.lineDiscountCents, item.taxRateBps, item.lineTotalCents],
+      );
+    }
+    await writeAudit(connection, {
+      tenantId: request.tenant.id, userId: request.auth.userId, action: "invoice.draft_updated",
+      entityType: "invoice", entityId: id,
+      details: { invoiceNumber: existing[0].invoice_number, totalCents: calculated.totalCents, currency },
+    });
+    const [rows] = await connection.execute("SELECT invoice_number FROM invoices WHERE tenant_id = ? AND id = ?", [request.tenant.id, id]);
+    return { id, invoiceNumber: rows[0].invoice_number };
+  });
+  response.json({ data: updated });
+});
+
 router.post("/invoices/:id/issue", requirePermission("invoices:write"), async (request, response) => {
   const id = routeId(request.params.id);
   const invoice = await inTransaction(async (connection) => {
     const [rows] = await connection.execute(
-      `SELECT i.*, c.name AS customer_name, c.company AS customer_company, c.email AS customer_email,
+      `SELECT i.*, t.invoice_signature, t.invoice_signature_mime_type,
+              t.invoice_stamp, t.invoice_stamp_mime_type,
+              c.name AS customer_name, c.company AS customer_company, c.email AS customer_email,
               c.phone AS customer_phone, c.billing_address AS customer_address, c.kra_pin AS customer_kra_pin
        FROM invoices i
+       INNER JOIN tenants t ON t.id = i.tenant_id
        INNER JOIN customers c ON c.tenant_id = i.tenant_id AND c.id = i.customer_id
        WHERE i.tenant_id = ? AND i.id = ? FOR UPDATE`,
       [request.tenant.id, id],
@@ -1816,6 +2129,8 @@ router.post("/invoices/:id/issue", requirePermission("invoices:write"), async (r
       business: {
         name: request.tenant.name, email: request.tenant.email,
         phone: request.tenant.phone, address: request.tenant.address,
+        signature: snapshotImage(row.invoice_signature, row.invoice_signature_mime_type),
+        stamp: snapshotImage(row.invoice_stamp, row.invoice_stamp_mime_type),
       },
       customer: {
         name: row.customer_name, company: row.customer_company, email: row.customer_email,

@@ -1,4 +1,4 @@
-import { Download, Printer, ReceiptText, Truck } from "lucide-react";
+import { Copy, Download, Pencil, Printer, ReceiptText, Truck } from "lucide-react";
 import type { AppSettings, Invoice, Payment } from "../types";
 import { formatDate, formatMoney, getInvoiceStatus } from "../utils";
 import Modal from "./Modal";
@@ -10,6 +10,8 @@ type Props = {
   serverMode: boolean;
   canWriteInvoices: boolean;
   onClose: () => void;
+  onEditDraft: () => void;
+  onDuplicate: () => void;
   onRecordPayment: () => void;
   onIssue: () => void;
   onVoid: () => void;
@@ -20,7 +22,7 @@ type Props = {
 };
 
 export default function InvoiceDetail({
-  invoice, settings, payments, serverMode, canWriteInvoices, onClose, onRecordPayment, onIssue, onVoid, onDownloadInvoice, onDownloadReceipt,
+  invoice, settings, payments, serverMode, canWriteInvoices, onClose, onEditDraft, onDuplicate, onRecordPayment, onIssue, onVoid, onDownloadInvoice, onDownloadReceipt,
   onCreateDeliveryNote, onDownloadDeliveryNote,
 }: Props) {
   const status = getInvoiceStatus(invoice);
@@ -54,6 +56,10 @@ export default function InvoiceDetail({
           <div><span>Balance due</span><strong>{formatMoney(balanceDueCents, invoice.currency)}</strong></div>
         </div>
         {invoice.notes && <p className="print-notes"><strong>Note:</strong> {invoice.notes}</p>}
+        {(!serverMode || invoice.isDraft) && (settings.signatureUrl || settings.stampUrl) && <div className="print-business-assets">
+          {settings.signatureUrl && <div><img src={settings.signatureUrl} alt="Authorized signature" /><span>Authorized signature</span></div>}
+          {settings.stampUrl && <div><img src={settings.stampUrl} alt="Company stamp" /><span>Company stamp</span></div>}
+        </div>}
         <div className="invoice-status-line"><span className={`status-pill status-${status.toLowerCase()}`}>{status}</span>{invoicePayments.length > 0 && <span>{invoicePayments.length} payment{invoicePayments.length === 1 ? "" : "s"} recorded</span>}</div>
         {invoicePayments.length > 0 && <section className="invoice-payment-history" aria-label="Invoice payment receipts">
           <strong>Payment receipts</strong>
@@ -65,6 +71,8 @@ export default function InvoiceDetail({
         <p className="print-thanks">{footerNote}</p>
       </article>
       <div className="modal-actions">
+        {canWriteInvoices && invoice.isDraft && <button className="button button-secondary" onClick={onEditDraft}><Pencil size={15} /> Edit draft</button>}
+        {canWriteInvoices && !invoice.isVoid && <button className="button button-secondary" onClick={onDuplicate}><Copy size={15} /> Duplicate</button>}
         {invoice.isDraft && <button className="button button-secondary" onClick={onIssue}>Issue invoice</button>}
         {!invoice.isDraft && !invoice.isVoid && invoice.amountPaidCents === 0 && <button className="button button-danger-outline" onClick={onVoid}>Void invoice</button>}
         {!invoice.isDraft && !invoice.isVoid && balanceDueCents > 0 && <button className="button button-secondary" onClick={onRecordPayment}><ReceiptText size={16} /> Record payment</button>}
@@ -72,7 +80,7 @@ export default function InvoiceDetail({
         {serverMode && invoice.deliveryNoteId && <button className="button button-secondary" onClick={onDownloadDeliveryNote}><Download size={16} /> Download {invoice.deliveryNoteNumber ?? "delivery note"}</button>}
         <button className="button button-quiet" onClick={onClose}>Close</button>
         {serverMode && !invoice.isDraft && <button className="button button-secondary" onClick={onDownloadInvoice}><Printer size={16} /> Download PDF</button>}
-        {!(serverMode && settings.letterheadUrl) && <button className="button button-primary" onClick={() => window.print()}><Printer size={16} /> Print / Save PDF</button>}
+        {(!serverMode || invoice.isDraft) && !(serverMode && settings.letterheadUrl) && <button className="button button-primary" onClick={() => window.print()}><Printer size={16} /> Print / Save PDF</button>}
       </div>
     </Modal>
   );

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PDFDocument } from "pdf-lib";
-import { detectLetterheadMimeType, detectLogoMimeType } from "./branding.js";
+import { detectInvoicePhotoMimeType, detectLetterheadMimeType, detectLogoMimeType } from "./branding.js";
 
 function png(width = 320, height = 120) {
   const image = Buffer.alloc(24);
@@ -21,6 +21,13 @@ test("business logos reject unsupported, oversized, and extreme-dimension files"
   assert.throws(() => detectLogoMimeType(Buffer.from("<svg></svg>")), /PNG or JPEG/);
   assert.throws(() => detectLogoMimeType(Buffer.alloc(2 * 1024 * 1024 + 1)), /smaller than 2 MB/);
   assert.throws(() => detectLogoMimeType(png(5001, 120)), /dimensions/);
+});
+
+test("invoice photos accept bounded PNG and JPEG files and reject invalid images", () => {
+  assert.equal(detectInvoicePhotoMimeType(png()), "image/png");
+  assert.equal(detectInvoicePhotoMimeType(Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 0, 120, 1, 64, 3, 1, 0, 0, 0xff, 0xd9])), "image/jpeg");
+  assert.throws(() => detectInvoicePhotoMimeType(Buffer.from("<svg></svg>")), /PNG or JPEG/);
+  assert.throws(() => detectInvoicePhotoMimeType(png(5001, 120)), /dimensions/);
 });
 
 test("business letterheads accept PNG and single-page PDF files", async () => {

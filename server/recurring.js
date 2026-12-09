@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { writeAudit } from "./audit.js";
 import { pool, inTransaction } from "./db.js";
 import { calculateInvoice } from "./domain.js";
+import { snapshotImage } from "./invoice-assets.js";
 import { addDays, addRecurringFrequency } from "./recurring-domain.js";
 import { assertInvoiceCapacity } from "./subscriptions.js";
 
@@ -16,6 +17,7 @@ async function generateNextDueInvoice() {
               r.template, r.created_by, t.name AS business_name, t.email AS business_email,
               t.phone AS business_phone, t.address AS business_address, t.currency AS business_currency,
               t.tax_rate_bps AS business_tax_rate_bps, t.invoice_prefix,
+              t.invoice_signature, t.invoice_signature_mime_type, t.invoice_stamp, t.invoice_stamp_mime_type,
               c.name AS customer_name, c.company AS customer_company, c.email AS customer_email,
               c.phone AS customer_phone, c.billing_address AS customer_address, c.kra_pin AS customer_kra_pin,
               c.archived_at AS customer_archived_at
@@ -122,6 +124,8 @@ async function generateNextDueInvoice() {
         email: schedule.business_email,
         phone: schedule.business_phone,
         address: schedule.business_address,
+        signature: snapshotImage(schedule.invoice_signature, schedule.invoice_signature_mime_type),
+        stamp: snapshotImage(schedule.invoice_stamp, schedule.invoice_stamp_mime_type),
       },
       customer: {
         name: schedule.customer_name,

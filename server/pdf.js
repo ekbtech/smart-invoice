@@ -25,6 +25,10 @@ function date(value) {
   return Number.isNaN(parsed.getTime()) ? text(value) : new Intl.DateTimeFormat("en-KE", { dateStyle: "medium", timeZone: "UTC" }).format(parsed);
 }
 
+function safeColor(value, fallback) {
+  return /^#[0-9a-f]{6}$/i.test(value ?? "") ? value : fallback;
+}
+
 function newDocument() {
   const document = new PDFDocument({ size: "A4", margin: 48, info: { Creator: "Smart Invoice Pro" } });
   const chunks = [];
@@ -62,15 +66,21 @@ async function applyLetterhead(pdf, business) {
   return Buffer.from(await output.save());
 }
 
-function addHeader(document, business, title, number, accent, layout = "classic") {
-  const safeAccent = /^#[0-9a-f]{6}$/i.test(accent ?? "") ? accent : "#315eea";
+function addHeader(document, business, title, number, accent, layout = "classic", shape = "none", showLogo = true) {
+  const safeAccent = safeColor(accent, "#315eea");
   const validLayouts = new Set(["classic", "centered", "compact", "modern"]);
   const selectedLayout = validLayouts.has(layout) ? layout : "classic";
   const contact = [business?.address, business?.email, business?.phone].filter(Boolean).map(text).join(" | ");
-  const logo = Buffer.isBuffer(business?.logo) ? business.logo : null;
+  const logo = showLogo && Buffer.isBuffer(business?.logo) ? business.logo : null;
   const drawLogo = (x, y, width, height) => {
     if (logo) document.image(logo, x, y, { fit: [width, height] });
   };
+
+  if (shape === "top-rule") {
+    document.save().fillColor(safeAccent).rect(48, 28, 500, 5).fill().restore();
+  } else if (shape === "corner") {
+    document.save().fillColor(safeAccent).moveTo(510, 28).lineTo(548, 28).lineTo(548, 66).closePath().fill().restore();
+  }
 
   if (selectedLayout === "centered") {
     drawLogo(273, 38, 48, 48);
@@ -126,12 +136,12 @@ function addHeader(document, business, title, number, accent, layout = "classic"
   document.moveDown(0.8);
 }
 
-function addInvoiceItems(document, items, currency) {
+function addInvoiceItems(document, items, currency, headerColor) {
   const left = 48;
   const columns = { description: 235, quantity: 55, unit: 105, total: 105 };
   const row = (item, header = false) => {
     const color = header ? "#ffffff" : "#172033";
-    const background = header ? "#172033" : null;
+    const background = header ? safeColor(headerColor, "#172033") : null;
     const description = text(header ? "Description" : item.description);
     const quantity = header ? "Qty" : text(item.quantity);
     const unit = header ? "Unit price" : money(item.unitPriceCents, currency);
@@ -160,12 +170,12 @@ function addInvoiceItems(document, items, currency) {
   }
 }
 
-function addTotals(document, invoice) {
+function addTotals(document, invoice, totalColor) {
   if (document.y > 690) document.addPage();
   const labelX = 330;
   const amountX = 425;
-  const line = (label, amount, bold = false) => {
-    document.font(bold ? "Helvetica-Bold" : "Helvetica").fontSize(10).fillColor("#172033")
+  const line = (label, amount, bold = false, color = "#172033") => {
+    document.font(bold ? "Helvetica-Bold" : "Helvetica").fontSize(10).fillColor(color)
       .text(text(label), labelX, document.y + 5, { width: 92 })
       .text(text(amount), amountX, document.y + 5, { width: 123, align: "right" });
     document.y += 21;
@@ -173,7 +183,7 @@ function addTotals(document, invoice) {
   line("Subtotal", money(invoice.subtotalCents, invoice.currency));
   if (Number(invoice.discountCents) > 0) line("Discount", `-${money(invoice.discountCents, invoice.currency)}`);
   line(`Tax (${Number(invoice.taxRateBps) / 100}%)`, money(invoice.taxCents, invoice.currency));
-  line("Total", money(invoice.totalCents, invoice.currency), true);
+  line("Total", money(invoice.totalCents, invoice.currency), true, safeColor(totalColor, "#172033"));
   if (invoice.amountPaidCents !== undefined) {
     line("Paid", money(invoice.amountPaidCents, invoice.currency));
     if (Number(invoice.creditedCents) > 0) line("Credit notes", money(invoice.creditedCents, invoice.currency));
@@ -181,11 +191,53 @@ function addTotals(document, invoice) {
   }
 }
 
+function addInvoiceAssets(document, business) {
+  const signature = Buffer.isBuffer(business?.signature) ? business.signature : null;
+  const stamp = Buffer.isBuffer(business?.stamp) ? business.stamp : null;
+  if (!signature && !stamp) return;
+  if (document.y + 105 > 740) document.addPage();
+  const top = document.y + 18;
+  if (signature) {
+    document.image(signature, 48, top, { fit: [150, 48] });
+    document.font("Helvetica").fontSize(8).fillColor("#64748b").text("Authorized signature", 48, top + 52);
+  }
+  if (stamp) {
+    document.image(stamp, 445, top, { fit: [75, 75] });
+    document.font("Helvetica").fontSize(8).fillColor("#64748b").text("Company stamp", 445, top + 78, { width: 75, align: "center" });
+  }
+  document.y = top + 96;
+}
+
+function addInvoicePhotos(document, photos) {
+  if (!Array.isArray(photos) || photos.length === 0) return;
+  document.moveDown(0.8);
+  if (document.y + 28 > 730) document.addPage();
+  document.font("Helvetica-Bold").fontSize(10).fillColor("#172033").text("Additional photos");
+  for (const photo of photos) {
+    if (!Buffer.isBuffer(photo.content)) continue;
+    if (document.y + 220 > 730) document.addPage();
+    const top = document.y + 8;
+    document.image(photo.content, 48, top, { fit: [500, 185], align: "center", valign: "center" });
+    document.font("Helvetica").fontSize(8).fillColor("#64748b")
+      .text(text(photo.name), 48, top + 192, { width: 500 });
+    document.y = top + 210;
+  }
+}
+
 export async function createInvoicePdf(invoice) {
   const { document, result } = newDocument();
-  const accent = invoice.template?.config?.primaryColor;
+  const config = invoice.template?.config ?? {};
+  const accent = safeColor(config.primaryColor, "#315eea");
+  const backgroundColor = safeColor(config.backgroundColor, "#ffffff");
+  if (backgroundColor !== "#ffffff") {
+    const paintBackground = () => {
+      document.save().fillColor(backgroundColor).rect(0, 0, document.page.width, document.page.height).fill().restore();
+    };
+    paintBackground();
+    document.on("pageAdded", paintBackground);
+  }
   if (Buffer.isBuffer(invoice.business?.letterhead)) document.y = 150;
-  else addHeader(document, invoice.business, invoice.status === "draft" ? "DRAFT INVOICE" : invoice.status === "void" ? "VOID INVOICE" : "INVOICE", invoice.invoiceNumber, accent, invoice.business?.invoiceLayout);
+  else addHeader(document, invoice.business, invoice.status === "draft" ? "DRAFT INVOICE" : invoice.status === "void" ? "VOID INVOICE" : "INVOICE", invoice.invoiceNumber, accent, config.layout ?? invoice.business?.invoiceLayout, config.shape, config.showLogo !== false);
   document.fillColor("#172033").font("Helvetica-Bold").fontSize(10).text("Bill to");
   document.font("Helvetica").fontSize(10).text(text(invoice.customer?.name));
   if (invoice.customer?.company) document.text(text(invoice.customer.company));
@@ -195,9 +247,9 @@ export async function createInvoicePdf(invoice) {
   document.moveDown(0.6).fillColor("#172033").font("Helvetica-Bold").fontSize(9)
     .text(`Issue date: ${date(invoice.issueDate)}    Due date: ${date(invoice.dueDate)}`);
   document.moveDown(1);
-  addInvoiceItems(document, invoice.items, invoice.currency);
+  addInvoiceItems(document, invoice.items, invoice.currency, config.tableHeaderColor ?? "#172033");
   document.moveDown(0.6);
-  addTotals(document, invoice);
+  addTotals(document, invoice, config.totalColor ?? "#172033");
   if (invoice.notes) document.moveDown(0.7).font("Helvetica-Bold").fontSize(9).fillColor("#172033").text("Notes");
   if (invoice.notes) document.font("Helvetica").fontSize(9).text(text(invoice.notes), { width: 500 });
   if (invoice.terms) document.moveDown(0.5).font("Helvetica").fontSize(8).fillColor("#64748b").text(text(invoice.terms), { width: 500 });
@@ -205,6 +257,8 @@ export async function createInvoicePdf(invoice) {
     document.moveDown(1).font("Helvetica").fontSize(9).fillColor("#64748b")
       .text(text(invoice.template.config.footerNote), { width: 500, align: "center" });
   }
+  addInvoicePhotos(document, invoice.photos);
+  addInvoiceAssets(document, invoice.business);
   document.end();
   return applyLetterhead(await result, invoice.business);
 }

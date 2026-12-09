@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowRight, BriefcaseBusiness, Eye, EyeOff, LockKeyhole, Mail, ShieldCheck } from "lucide-react";
+import { ArrowRight, Eye, EyeOff, FileText, LockKeyhole, Mail, ShieldCheck } from "lucide-react";
 import type { FormEvent } from "react";
 import { apiRequest, type Session } from "../lib/api";
 
@@ -14,6 +14,8 @@ export default function AuthPage({ onAuthenticated, notice }: Props) {
   const [challengeToken, setChallengeToken] = useState("");
   const [verificationCode, setVerificationCode] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [rememberMe, setRememberMe] = useState(false);
+  const [showRecoveryInfo, setShowRecoveryInfo] = useState(false);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -25,14 +27,14 @@ export default function AuthPage({ onAuthenticated, notice }: Props) {
       if (challengeToken) {
         const session = await apiRequest<Session>("/auth/mfa/verify", {
           method: "POST",
-          body: JSON.stringify({ challengeToken, code: verificationCode }),
+          body: JSON.stringify({ challengeToken, code: verificationCode, rememberMe }),
         });
         await onAuthenticated(session);
         return;
       }
       const session = await apiRequest<Session | { mfaRequired: true; challengeToken: string }>("/auth/login", {
         method: "POST",
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email, password, rememberMe }),
       });
       if ("mfaRequired" in session) {
         setChallengeToken(session.challengeToken);
@@ -53,8 +55,8 @@ export default function AuthPage({ onAuthenticated, notice }: Props) {
       <div className="auth-decoration auth-decoration-two" />
       <section className="auth-card">
         <div className="auth-app-brand">
-          <span className="auth-brand-mark"><BriefcaseBusiness size={19} /></span>
-          <span>smartinvoice<strong>PRO</strong></span>
+          <span className="auth-brand-mark"><FileText size={19} /></span>
+          <span>Smart Invoice <strong>Pro</strong></span>
         </div>
         <div className="auth-card-heading">
           <span className="auth-card-icon">{challengeToken ? <ShieldCheck size={18} /> : <LockKeyhole size={18} />}</span>
@@ -83,6 +85,14 @@ export default function AuthPage({ onAuthenticated, notice }: Props) {
                 <button type="button" className="password-visibility" aria-label={showPassword ? "Hide password" : "Show password"} onClick={() => setShowPassword((value) => !value)}>{showPassword ? <EyeOff size={15} /> : <Eye size={15} />}</button>
               </div>
             </label>
+            <div className="auth-form-options">
+              <label className="auth-remember-option">
+                <input type="checkbox" checked={rememberMe} onChange={(event) => setRememberMe(event.target.checked)} />
+                <span>Remember me</span>
+              </label>
+              <button type="button" className="auth-forgot-link" aria-expanded={showRecoveryInfo} onClick={() => setShowRecoveryInfo((visible) => !visible)}>Forgot password?</button>
+            </div>
+            {showRecoveryInfo && <p className="auth-recovery-info" role="status">For security, password resets are handled by your business administrator. Contact them to restore access.</p>}
           </>}
           {error && <p className="auth-error" role="alert">{error}</p>}
           <button type="submit" className="button button-primary auth-submit" disabled={submitting}>
@@ -90,7 +100,7 @@ export default function AuthPage({ onAuthenticated, notice }: Props) {
           </button>
         </form>
         {challengeToken && <button className="text-button auth-back" onClick={() => { setChallengeToken(""); setError(""); }}>Use a different sign-in</button>}
-        {!challengeToken && <p className="auth-admin-note"><ShieldCheck size={14} /> User accounts are managed by the platform administrator.</p>}
+        {!challengeToken && <p className="auth-admin-note"><ShieldCheck size={14} /> Secure access for your business workspace</p>}
       </section>
     </main>
   );

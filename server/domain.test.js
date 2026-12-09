@@ -1,6 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { businessUserSchema, calculateExpenseTax, calculateInvoice, createInvoiceSchema, expenseSchema, registerSchema, supplierSchema } from "./domain.js";
+import { businessUserSchema, calculateExpenseTax, calculateInvoice, createInvoiceSchema, expenseSchema, loginSchema, registerSchema, supplierSchema } from "./domain.js";
+
+test("login validates email and defaults to a temporary session", () => {
+  const credentials = { email: "  OWNER@example.com ", password: "passphrase" };
+  assert.deepEqual(loginSchema.parse(credentials), { ...credentials, email: "owner@example.com", rememberMe: false });
+  assert.equal(loginSchema.parse({ ...credentials, rememberMe: true }).rememberMe, true);
+  assert.equal(loginSchema.safeParse({ ...credentials, rememberMe: "yes" }).success, false);
+});
 
 test("business admin-created accounts accept a four-character password and normalize email", () => {
   const input = {
@@ -54,6 +61,32 @@ test("invoice input rejects excessive quantity precision and empty line items", 
   };
   assert.equal(createInvoiceSchema.safeParse(invoice).success, false);
   assert.equal(createInvoiceSchema.safeParse({ ...invoice, items: [] }).success, false);
+});
+
+test("invoice design settings are validated and retained for the generated document", () => {
+  const invoice = {
+    customerId: "8a50a9bd-b2c8-4ed8-891f-4644ec94e703",
+    dueDate: "2026-12-01",
+    items: [{ description: "Item", quantity: 1, unitPriceCents: 100 }],
+    templateConfig: {
+      primaryColor: "#168047",
+      layout: "modern",
+      backgroundColor: "#fcf8f2",
+      tableHeaderColor: "#1d5e3a",
+      totalColor: "#168047",
+      shape: "corner",
+      showLogo: false,
+    },
+  };
+  assert.deepEqual(createInvoiceSchema.parse(invoice).templateConfig, invoice.templateConfig);
+  assert.equal(createInvoiceSchema.safeParse({
+    ...invoice,
+    templateConfig: { ...invoice.templateConfig, primaryColor: "javascript:alert(1)" },
+  }).success, false);
+  assert.equal(createInvoiceSchema.safeParse({
+    ...invoice,
+    templateConfig: { ...invoice.templateConfig, shape: "script" },
+  }).success, false);
 });
 
 test("supplier and expense inputs are validated and normalized", () => {

@@ -69,9 +69,11 @@ The reset asks you to type the configured database name and securely prompts for
 - Built-in rule-based Smart Tools for overdue and near-due invoice follow-up, plus an Integrations screen that clearly marks external services as disconnected.
 - Security & Audit Logs screen with account MFA controls and a recent business activity log; access to audit records follows tenant role permissions.
 - Admin navigation with the requested sidebar destinations, a responsive top quick-navigation bar, a full Notifications page, and quick links to quotations, proformas, adjustment notes, and recurring invoices.
+- Dedicated invoice submenu pages for creating invoices and viewing all, draft, sent, paid, unpaid, overdue, and cancelled invoices. Customer navigation includes separate add, list, statement, and transaction pages; product and payment modules include dedicated create/record pages.
 - A dedicated Subscription Plan destination in both sidebar and top navigation, with direct access to current plan, billing status, usage, available plans, and the platform-admin exemption notice.
 - Proforma invoices with conversion into invoice drafts, and manageable invoice templates that can be selected for invoices and snapshotted when issued.
-- Business profile logo (PNG/JPEG, up to 2 MB) or complete letterhead (single-page PDF, PNG, or JPEG, up to 5 MB) uploads; the two are mutually exclusive. Invoice, receipt, and delivery-note PDFs use the selected branding. Logo use requires business name, email, phone, and address; a complete letterhead can be used without entering those details.
+- A three-panel invoice designer with live A4 preview, template selection, per-invoice layout and colour controls, page backgrounds, header accents, and logo visibility. Draft invoices can be edited and invoices duplicated with their line items and design settings. Up to five validated PNG/JPEG photos can be attached to a draft invoice and included in its generated PDF; issued invoices remain unchanged.
+- Business profile logo (PNG/JPEG, up to 2 MB) or complete letterhead (single-page PDF, PNG, or JPEG, up to 5 MB) uploads; the two are mutually exclusive. Optional signature and stamp images are stored per business and included in issued invoice PDFs. Invoice, receipt, and delivery-note PDFs use the selected branding. Logo use requires business name, email, phone, and address; a complete letterhead can be used without entering those details.
 - Delivery notes created after an invoice is issued, with delivered quantities, recipient and address, delivery date, notes, and printable signature fields.
 - Settings screens for branches and team access review/removal. Only the workspace Admin role can create non-admin user accounts within that business; platform-wide administration is separately allowlisted.
 - Recurring invoice schedules with weekly/monthly/quarterly/yearly dates, pause/resume, safe monthly date anchoring, and a MySQL-locking background worker that issues due invoices and records audit/notification entries.
@@ -86,7 +88,7 @@ The reset asks you to type the configured database name and securely prompts for
 
 ## Not yet production-complete
 
-Email delivery and verification, password recovery, M-Pesa and KRA eTIMS integrations are intentionally deferred. Subscription administration currently changes plan/status manually; no checkout or subscription payment provider is connected. Comprehensive database-backed integration/tenant-isolation testing remains unfinished. Invoice templates currently configure visual options, but there is no template designer. Recurring invoices are issued by the API worker but are not emailed.
+Email delivery and verification, password recovery, M-Pesa and KRA eTIMS integrations are intentionally deferred. Subscription administration currently changes plan/status manually; no checkout or subscription payment provider is connected. Comprehensive database-backed integration/tenant-isolation testing remains unfinished. Recurring invoices are issued by the API worker but are not emailed.
 
 ## Windows desktop application
 
@@ -121,7 +123,7 @@ npm run db:restore -- --file .\backups\smart-invoice-2026-01-31.sipbackup --conf
 
 Replace `smart_invoice_pro` with the exact `DB_NAME` configured in `.env`. Restore refuses a database containing business data, authenticates the complete encrypted file before changing the database, and rolls back on errors. It restores database rows only; any externally stored files must be backed up separately.
 
-The numbered MySQL migrations through `008_suppliers_expenses.sql` define the current schema. The API health check and targeted database-backed workflows have passed; this is not a comprehensive integration suite. Do not use this build for live financial data until the remaining gaps are addressed and the deployment is independently reviewed.
+The numbered MySQL migrations through `010_invoice_photos.sql` define the current schema. The API health check and targeted database-backed workflows have passed; this is not a comprehensive integration suite. Do not use this build for live financial data until the remaining gaps are addressed and the deployment is independently reviewed.
 
 Run the current automated tests and frontend production build with:
 
