@@ -187,8 +187,6 @@ export default function InvoiceDialog({
     ...(initialInvoice?.templateConfig ?? {}),
   }));
   const [section, setSection] = useState<DesignerTool>("Templates");
-  const [settingsModal, setSettingsModal] = useState<DesignerTool | null>(null);
-  const [settingsSnapshot, setSettingsSnapshot] = useState<{ config: DesignConfig; templateId: string } | null>(null);
   const [templateSearch, setTemplateSearch] = useState("");
   const [templateCategory, setTemplateCategory] = useState("all");
   const [addItemOpen, setAddItemOpen] = useState(false);
@@ -336,30 +334,10 @@ export default function InvoiceDialog({
     setDesignConfig({ ...defaultDesignConfig, ...designConfigFor(template, settings) });
   }
 
-  function openSettingsModal(next: DesignerTool) {
-    setSettingsSnapshot({ config: { ...designConfig }, templateId });
-    setSettingsModal(next);
-    setTemplateSearch("");
-    setTemplateCategory("all");
-  }
-
-  function cancelSettingsModal() {
-    if (settingsSnapshot) {
-      setDesignConfig(settingsSnapshot.config);
-      setTemplateId(settingsSnapshot.templateId);
-    }
-    setSettingsSnapshot(null);
-    setSettingsModal(null);
-  }
-
-  function applySettingsModal() {
-    setSettingsSnapshot(null);
-    setSettingsModal(null);
-  }
-
   function chooseDesignerSection(name: DesignerTool) {
     setSection(name);
-    openSettingsModal(name);
+    setTemplateSearch("");
+    setTemplateCategory("all");
   }
 
   function addItemFromPopup() {
@@ -579,7 +557,7 @@ export default function InvoiceDialog({
     else window.print();
   }
 
-  const settingsModalContent = settingsModal === "Templates" ? (
+  const designToolContent = section === "Templates" ? (
     <>
       <div className="designer-template-filters">
         <label className="designer-template-search"><Search size={15} /><input value={templateSearch} onChange={(event) => setTemplateSearch(event.target.value)} placeholder="Search templates…" aria-label="Search templates" /></label>
@@ -614,7 +592,7 @@ export default function InvoiceDialog({
       </div>
       <button className="designer-settings-link" type="button" onClick={onManageBranding}>Manage saved invoice templates</button>
     </>
-  ) : settingsModal === "Layout" ? (
+  ) : section === "Layout" ? (
     <div className="designer-layout-settings">
       <div className="designer-choice-list">
         {(["classic", "centered", "compact", "modern"] as const).map((layout) => (
@@ -645,7 +623,7 @@ export default function InvoiceDialog({
         </select></label>
       </div>
     </div>
-  ) : settingsModal === "Assets" ? (
+  ) : section === "Assets" ? (
     <div className="designer-assets-settings">
       <p className="designer-hint">These business assets are reused on newly generated invoices. Uploads are saved to the active business workspace.</p>
       {([
@@ -680,7 +658,7 @@ export default function InvoiceDialog({
       {assetError && <p className="inline-error" role="alert">{assetError}</p>}
       {assetNotice && <p className="security-notice" role="status">{assetNotice}</p>}
     </div>
-  ) : settingsModal === "Colours" ? (
+  ) : section === "Colours" ? (
     <div className="designer-color-controls">
       {([
         ["primaryColor", "Primary colour"],
@@ -693,7 +671,7 @@ export default function InvoiceDialog({
         </label>
       ))}
     </div>
-  ) : settingsModal === "Background" ? (
+  ) : section === "Background" ? (
     <div className="designer-background-controls">
       <p className="designer-hint">Choose a subtle page colour for the live preview and generated document.</p>
       <div className="designer-background-swatches">
@@ -705,7 +683,7 @@ export default function InvoiceDialog({
       </div>
       <label className="designer-color-field"><span>Custom page colour</span><input type="color" value={designConfig.backgroundColor ?? "#ffffff"} onChange={(event) => setDesignConfig((current) => ({ ...current, backgroundColor: event.target.value }))} /></label>
     </div>
-  ) : settingsModal === "Shapes" ? (
+  ) : section === "Shapes" ? (
     <div className="designer-shape-controls">
       <p className="designer-hint">Add a restrained accent to the invoice header.</p>
       {([
@@ -719,7 +697,7 @@ export default function InvoiceDialog({
         </button>
       ))}
     </div>
-  ) : settingsModal === "Photos" ? (
+  ) : section === "Photos" ? (
     <div className="designer-photos-settings">
       <p className="designer-hint">Attach up to {maxPhotosPerInvoice} PNG or JPEG photos (2 MB each). They are added after the invoice details in its PDF. Duplicated invoices do not copy invoice-specific photos.</p>
       <label className="designer-photo-picker">
@@ -834,8 +812,7 @@ export default function InvoiceDialog({
         onKeyDown={(event) => {
           if (event.key === "Escape") {
             event.preventDefault();
-            if (settingsModal) cancelSettingsModal();
-            else if (addItemOpen) setAddItemOpen(false);
+            if (addItemOpen) setAddItemOpen(false);
             else setStage("edit");
           }
         }}
@@ -866,20 +843,10 @@ export default function InvoiceDialog({
 
           <main className="designer-editor">
             <div className="designer-section-heading">
-              <div><span>DESIGN TOOLS</span><h2>Customize your invoice</h2></div>
+              <div><span>DESIGN TOOLS</span><h2>{section}</h2></div>
               <span className="designer-draft-indicator">{items.length} item{items.length === 1 ? "" : "s"} · {isEditing ? "Draft saved" : "Unsaved draft"}</span>
             </div>
-            <section className="designer-stage-summary">
-              <span>LIVE DESIGN WORKSPACE</span>
-              <h3>{selectedTemplate?.name ?? "Business default"} template</h3>
-              <p>Choose a design submenu to customize the invoice. Your document preview updates as soon as you apply changes.</p>
-              <div className="designer-stage-summary-stats">
-                <div><span>Items</span><strong>{items.length}</strong></div>
-                <div><span>Invoice total</span><strong>{formatMoney(totalCents, currency)}</strong></div>
-                <div><span>Currency</span><strong>{currency}</strong></div>
-              </div>
-              <button type="button" className="designer-settings-link" onClick={() => setStage("edit")}>Back to invoice details</button>
-            </section>
+            <div className="designer-center-feature">{designToolContent}</div>
             {error && <p className="inline-error" role="alert">{error}</p>}
           </main>
 
@@ -956,18 +923,6 @@ export default function InvoiceDialog({
             </div>
           </aside>
         </div>
-
-        {settingsModal && <DesignerPopup
-          title={settingsModal}
-          subtitle={settingsModal === "Photos" ? "Manage photos attached to this invoice." : "Customize this invoice and preview changes live."}
-          onClose={cancelSettingsModal}
-          actions={<>
-            <button type="button" className="designer-cancel-button" onClick={cancelSettingsModal}>Cancel</button>
-            <button type="button" className="designer-issue-button" onClick={applySettingsModal}>Apply changes</button>
-          </>}
-        >
-          {settingsModalContent}
-        </DesignerPopup>}
 
         {addItemOpen && <DesignerPopup
           title="Add invoice item"

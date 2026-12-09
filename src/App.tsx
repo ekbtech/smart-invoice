@@ -1151,7 +1151,7 @@ function App() {
             taxRateBps={settings.taxRateBps}
             initialInvoice={invoiceDialogSource}
             isEditing={isEditingInvoice}
-            invoiceNumber={isEditingInvoice && invoiceDialogSource ? invoiceDialogSource.number : mode === "server" ? "Assigned when saved" : getInvoiceNumber(invoices)}
+            invoiceNumber={isEditingInvoice && invoiceDialogSource ? invoiceDialogSource.number : mode === "server" ? "Automatically assigned on save" : getInvoiceNumber(invoices)}
             serverMode={mode === "server"}
             canManageAssets={mode !== "server" || userRole === "owner" || userRole === "admin"}
             onSettingsChange={setSettings}
@@ -1260,7 +1260,7 @@ function App() {
         </div>
       </main>
 
-      {dialog === "invoice" && <InvoiceDialog key={`${invoiceDialogSource?.id ?? "new"}-${isEditingInvoice}`} customers={customers} products={products} settings={settings} initialInvoice={invoiceDialogSource} isEditing={isEditingInvoice} currency={settings.currency} taxRateBps={settings.taxRateBps} invoiceNumber={isEditingInvoice && invoiceDialogSource ? invoiceDialogSource.number : mode === "server" ? "Assigned when saved" : getInvoiceNumber(invoices)} serverMode={mode === "server"} canManageAssets={mode !== "server" || userRole === "owner" || userRole === "admin"} onSettingsChange={setSettings} onClose={() => { setDialog(null); setInvoiceDialogSource(null); setIsEditingInvoice(false); }} onManageBranding={() => { setDialog(null); setInvoiceDialogSource(null); setIsEditingInvoice(false); navigate("Settings"); }} onSave={saveInvoice} />}
+      {dialog === "invoice" && <InvoiceDialog customers={customers} products={products} settings={settings} initialInvoice={invoiceDialogSource} isEditing={isEditingInvoice} currency={settings.currency} taxRateBps={settings.taxRateBps} invoiceNumber={isEditingInvoice && invoiceDialogSource ? invoiceDialogSource.number : mode === "server" ? "Automatically assigned on save" : getInvoiceNumber(invoices)} serverMode={mode === "server"} canManageAssets={mode !== "server" || userRole === "owner" || userRole === "admin"} onSettingsChange={setSettings} onDownloadPdf={downloadInvoicePdf} onClose={() => { setDialog(null); setInvoiceDialogSource(null); setIsEditingInvoice(false); }} onManageBranding={() => { setDialog(null); setInvoiceDialogSource(null); setIsEditingInvoice(false); navigate("Settings"); }} onSave={saveInvoice} />}
       {dialog === "customer" && <RecordDialog key={customerToEdit?.id ?? "new-customer"} kind="customer" initialCustomer={customerToEdit ?? undefined} onClose={() => { setDialog(null); setCustomerToEdit(null); }} onSave={saveCustomer} />}
       {(dialog === "product" || dialog === "service") && <RecordDialog
         key={productToEdit?.id ?? `new-${dialog}`}

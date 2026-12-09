@@ -888,14 +888,8 @@ button:disabled { opacity: .46; cursor: not-allowed !important; }
 .invoice-create-footer .designer-draft-button, .designer-stage-footer .designer-draft-button { color: #496052; border: 1px solid #dce5de; background: #fff; }
 .invoice-create-footer .designer-issue-button, .designer-stage-footer .designer-issue-button { color: #fff; border: 1px solid #278450; background: #278450; }
 .invoice-create-footer button:disabled, .designer-stage-footer button:disabled { opacity: .48; cursor: not-allowed; }
-.designer-stage-summary { display: grid; gap: 12px; align-content: start; margin-top: 15px; padding: 22px; border: 1px solid #e1e8e2; border-radius: 10px; background: #fff; }
-.designer-stage-summary > span { color: #829087; font-size: 8px; font-weight: 800; letter-spacing: 1px; }
-.designer-stage-summary h3 { margin: 0; color: #2b3c31; font-size: 15px; }
-.designer-stage-summary p { max-width: 520px; margin: 0; color: #758279; font-size: 10px; line-height: 1.7; }
-.designer-stage-summary-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; margin-top: 4px; }
-.designer-stage-summary-stats > div { display: grid; gap: 5px; padding: 12px; border-radius: 7px; background: #f5f8f5; }
-.designer-stage-summary-stats span { color: #829087; font-size: 8px; }
-.designer-stage-summary-stats strong { color: #34443a; font-size: 10px; }
+.designer-center-feature { min-height: 0; padding: 16px; border: 1px solid #e1e8e2; border-radius: 10px; background: #fff; box-shadow: 0 3px 12px #20342608; }
+.designer-center-feature .designer-template-gallery { grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); }
 .designer-stage-backdrop { padding: 14px; }
 .designer-save-hint { flex: 1; color: #829087; font-size: 8px; }
 .designer-save-design-button, .designer-download-button { color: #496052; border: 1px solid #dce5de; background: #fff; }
@@ -1350,8 +1344,7 @@ button:disabled { opacity: .46; cursor: not-allowed !important; }
   .invoice-create-footer { justify-content: center; padding: 7px; }
   .invoice-create-footer > div { width: 100%; }
   .invoice-create-footer button { flex: 1; min-height: 34px; padding: 0 8px; font-size: 8px; }
-  .designer-stage-summary { padding: 15px; }
-  .designer-stage-summary-stats { grid-template-columns: minmax(0, 1fr); }
+  .designer-center-feature { padding: 12px; }
   .designer-stage-footer { align-items: stretch; }
   .designer-stage-footer > div { width: 100%; justify-content: center; }
   .designer-stage-footer button { flex: 1 1 30%; }
