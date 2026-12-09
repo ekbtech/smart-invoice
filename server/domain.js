@@ -34,9 +34,12 @@ export const customerSchema = z.object({
 });
 
 export const productSchema = z.object({
+  kind: z.enum(["product", "service"]).optional().default("product"),
   name: z.string().trim().min(1).max(160),
   description: z.string().trim().max(1000).optional().default(""),
   category: z.string().trim().max(100).optional().default(""),
+  code: z.string().trim().max(80).optional().default(""),
+  unitOfMeasure: z.string().trim().min(1).max(40).optional().default("unit"),
   unitPriceCents: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   taxRateBps: z.number().int().min(0).max(10000).nullable().optional(),
 });

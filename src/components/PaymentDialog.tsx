@@ -51,7 +51,7 @@ export default function PaymentDialog({ invoices, currency, page = false, onClos
           </label>
           {invoice && <div className="payment-balance"><span>Remaining balance</span><strong>{formatMoney(remaining, invoice.currency)}</strong></div>}
           <label className="field"><span>Amount ({invoice?.currency ?? currency})</span><input type="number" min="0.01" step="0.01" max={(remaining / 100).toFixed(2)} required value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" /></label>
-          <label className="field"><span>Payment method</span><select value={method} onChange={(event) => setMethod(event.target.value)}><option>M-Pesa</option><option>Bank transfer</option><option>Cash</option><option>Card</option><option>Other</option></select></label>
+          <label className="field"><span>Payment method</span><select value={method} onChange={(event) => setMethod(event.target.value)}><option>M-Pesa</option><option>Bank transfer</option><option>Cash</option><option>Card</option><option>Cheque</option><option>Other</option></select></label>
           <label className="field"><span>Reference (optional)</span><input value={reference} onChange={(event) => setReference(event.target.value)} placeholder="e.g. M-Pesa transaction code" /></label>
       <div className="modal-actions"><button type="button" className="button button-quiet" onClick={onClose}>Cancel</button>{page && <button type="reset" className="button button-secondary">Reset</button>}<button type="submit" className="button button-primary" disabled={!invoice || !Number.isFinite(amountCents) || amountCents <= 0 || amountCents > remaining}>Save payment</button></div>
     </form>
@@ -76,7 +76,7 @@ export default function PaymentDialog({ invoices, currency, page = false, onClos
           <label className="field"><span>Invoice</span><select autoFocus value={invoiceId} onChange={(event) => setInvoiceId(event.target.value)}>{eligibleInvoices.map((entry) => <option key={entry.id} value={entry.id}>{entry.number} · {entry.customerName}</option>)}</select></label>
           {invoice && <div className="payment-balance"><span>Remaining balance</span><strong>{formatMoney(remaining, invoice.currency)}</strong></div>}
           <label className="field"><span>Amount ({invoice?.currency ?? currency})</span><input type="number" min="0.01" step="0.01" max={(remaining / 100).toFixed(2)} required value={amount} onChange={(event) => setAmount(event.target.value)} placeholder="0.00" /></label>
-          <label className="field"><span>Payment method</span><select value={method} onChange={(event) => setMethod(event.target.value)}><option>M-Pesa</option><option>Bank transfer</option><option>Cash</option><option>Card</option><option>Other</option></select></label>
+          <label className="field"><span>Payment method</span><select value={method} onChange={(event) => setMethod(event.target.value)}><option>M-Pesa</option><option>Bank transfer</option><option>Cash</option><option>Card</option><option>Cheque</option><option>Other</option></select></label>
           <label className="field"><span>Reference (optional)</span><input value={reference} onChange={(event) => setReference(event.target.value)} placeholder="e.g. M-Pesa transaction code" /></label>
         </div>
         {amountCents > remaining && <p className="inline-error">The payment cannot exceed the remaining invoice balance.</p>}

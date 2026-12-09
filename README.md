@@ -70,6 +70,8 @@ The reset asks you to type the configured database name and securely prompts for
 - Security & Audit Logs screen with account MFA controls and a recent business activity log; access to audit records follows tenant role permissions.
 - Admin navigation with the requested sidebar destinations, a responsive top quick-navigation bar, a full Notifications page, and quick links to quotations, proformas, adjustment notes, and recurring invoices.
 - Dedicated invoice submenu pages for creating invoices and viewing all, draft, sent, paid, unpaid, overdue, and cancelled invoices. Customer navigation includes separate add, list, statement, and transaction pages; product and payment modules include dedicated create/record pages.
+- Payments include separate all-payments/history views, outstanding invoice balances, a record-payment page, and a reference page for supported manual methods (M-Pesa, bank transfer, cash, card, cheque, and other). Online payment processing is not connected.
+- Products and services are distinct tenant-scoped catalog records with product SKU/service code, category, unit of measure, price, and optional tax rate. Categories and units pages summarize values in use; both catalog types remain selectable in invoices.
 - A dedicated Subscription Plan destination in both sidebar and top navigation, with direct access to current plan, billing status, usage, available plans, and the platform-admin exemption notice.
 - Proforma invoices with conversion into invoice drafts, and manageable invoice templates that can be selected for invoices and snapshotted when issued.
 - A three-panel invoice designer with live A4 preview, template selection, per-invoice layout and colour controls, page backgrounds, header accents, and logo visibility. Draft invoices can be edited and invoices duplicated with their line items and design settings. Up to five validated PNG/JPEG photos can be attached to a draft invoice and included in its generated PDF; issued invoices remain unchanged.
@@ -123,7 +125,7 @@ npm run db:restore -- --file .\backups\smart-invoice-2026-01-31.sipbackup --conf
 
 Replace `smart_invoice_pro` with the exact `DB_NAME` configured in `.env`. Restore refuses a database containing business data, authenticates the complete encrypted file before changing the database, and rolls back on errors. It restores database rows only; any externally stored files must be backed up separately.
 
-The numbered MySQL migrations through `010_invoice_photos.sql` define the current schema. The API health check and targeted database-backed workflows have passed; this is not a comprehensive integration suite. Do not use this build for live financial data until the remaining gaps are addressed and the deployment is independently reviewed.
+The numbered MySQL migrations through `011_product_service_catalog.sql` define the current schema. The API health check and targeted database-backed workflows have passed; this is not a comprehensive integration suite. Do not use this build for live financial data until the remaining gaps are addressed and the deployment is independently reviewed.
 
 Run the current automated tests and frontend production build with:
 

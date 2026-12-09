@@ -92,15 +92,30 @@ const submenuNavigation: Partial<Record<View, { label: string; view: View; icon:
   Products: [
     { label: "Add Product", view: "Add Product", icon: Plus },
     { label: "Product List", view: "Products", icon: Package },
+    { label: "Add Service", view: "Add Service", icon: Plus },
+    { label: "Service List", view: "Services", icon: FileText },
+    { label: "Categories", view: "Categories", icon: LayoutDashboard },
+    { label: "Units of Measure", view: "Units of Measure", icon: Settings },
   ],
   Payments: [
     { label: "Record Payment", view: "Record Payment", icon: Plus },
+    { label: "All Payments", view: "All Payments", icon: CreditCard },
     { label: "Payment History", view: "Payments", icon: CreditCard },
+    { label: "Outstanding Payments", view: "Outstanding Payments", icon: WalletCards },
+    { label: "Payment Methods", view: "Payment Methods", icon: Settings },
   ],
 };
 
 const colorNames = ["violet", "green", "pink", "blue"];
 const statuses: StatusFilter[] = ["All", "Paid", "Pending", "Overdue", "Draft", "Void"];
+const paymentMethodValues: Record<string, string> = {
+  "M-Pesa": "mpesa",
+  "Bank transfer": "bank_transfer",
+  Cash: "cash",
+  Card: "card",
+  Cheque: "cheque",
+  Other: "other",
+};
 
 function Avatar({ name, color }: { name: string; color: string }) {
   const initials = name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase() ?? "").join("");
@@ -205,6 +220,8 @@ function App() {
   const [quotations, setQuotations] = useState<Quotation[]>(() => readStorage("sip-quotations", []));
   const [view, setView] = useState<View>("Dashboard");
   const [dialog, setDialog] = useState<Dialog>(null);
+  const [productToEdit, setProductToEdit] = useState<Product | null>(null);
+  const [customerToEdit, setCustomerToEdit] = useState<Customer | null>(null);
   const [selectedInvoiceId, setSelectedInvoiceId] = useState<string | null>(null);
   const [invoiceDialogSource, setInvoiceDialogSource] = useState<Invoice | null>(null);
   const [isEditingInvoice, setIsEditingInvoice] = useState(false);
@@ -318,6 +335,7 @@ function App() {
     const matchesPage = view === "All Invoices" ? true
       : view === "Draft Invoices" ? status === "Draft"
         : view === "Sent Invoices" ? !invoice.isDraft && !invoice.isVoid
+        : view === "Outstanding Payments" ? status === "Pending" || status === "Overdue"
         : view === "Paid Invoices" ? status === "Paid"
           : view === "Unpaid Invoices" ? status === "Pending" || status === "Overdue"
             : view === "Overdue Invoices" ? status === "Overdue"
@@ -326,7 +344,10 @@ function App() {
     return matchesSearch && matchesPage;
   });
   const filteredCustomers = customers.filter((customer) => `${customer.name} ${customer.email} ${customer.company}`.toLowerCase().includes(search.toLowerCase()));
-  const filteredProducts = products.filter((product) => `${product.name} ${product.category} ${product.description}`.toLowerCase().includes(search.toLowerCase()));
+  const filteredProducts = products.filter((product) => (product.kind ?? "product") === "product"
+    && `${product.name} ${product.code ?? ""} ${product.category} ${product.description}`.toLowerCase().includes(search.toLowerCase()));
+  const filteredServices = products.filter((product) => product.kind === "service"
+    && `${product.name} ${product.code ?? ""} ${product.category} ${product.description}`.toLowerCase().includes(search.toLowerCase()));
   const filteredPayments = payments.filter((payment) => `${payment.invoiceNumber} ${payment.customerName} ${payment.method} ${payment.reference}`.toLowerCase().includes(search.toLowerCase()));
 
   function showToast(message: string) {
@@ -532,12 +553,14 @@ function App() {
   async function savePayment(payment: Payment, returnToPayments = false) {
     if (mode === "server") {
       try {
+        const method = paymentMethodValues[payment.method];
+        if (!method) throw new Error("Choose a supported payment method.");
         await apiRequest("/payments", {
           method: "POST",
           body: JSON.stringify({
             invoiceId: payment.invoiceId,
             amountCents: payment.amountCents,
-            method: payment.method.toLowerCase().replaceAll("-", "_").replaceAll(" ", "_"),
+            method,
             reference: payment.reference === "—" ? "" : payment.reference,
           }),
         });
@@ -612,10 +635,11 @@ function App() {
   }
 
   async function saveCustomer(customer: Customer, returnToCustomers = false) {
+    const editingCustomer = customers.some((entry) => entry.id === customer.id);
     if (mode === "server") {
       try {
-        await apiRequest("/customers", {
-          method: "POST",
+        await apiRequest(editingCustomer ? `/customers/${customer.id}` : "/customers", {
+          method: editingCustomer ? "PATCH" : "POST",
           body: JSON.stringify({
             name: customer.name,
             email: customer.email,
@@ -625,45 +649,94 @@ function App() {
           }),
         });
         await refreshServerWorkspace();
+        setCustomerToEdit(null);
         if (returnToCustomers) navigate("Customers");
         else setDialog(null);
-        showToast("Customer added successfully.");
+        showToast(editingCustomer ? "Customer details updated." : "Customer added successfully.");
       } catch (error) {
         showToast(error instanceof Error ? error.message : "Could not add this customer.");
       }
       return;
     }
-    setCustomers((current) => [customer, ...current]);
+    setCustomers((current) => editingCustomer
+      ? current.map((entry) => entry.id === customer.id ? customer : entry)
+      : [customer, ...current]);
+    setCustomerToEdit(null);
     if (returnToCustomers) navigate("Customers");
     else setDialog(null);
-    showToast("Customer added successfully.");
+    showToast(editingCustomer ? "Customer details updated." : "Customer added successfully.");
+  }
+
+  async function archiveCustomer(customer: Customer) {
+    if (!window.confirm(`Archive customer "${customer.name}"? Existing invoices and payments will be retained.`)) return;
+    if (mode === "server") {
+      try {
+        await apiRequest(`/customers/${customer.id}`, { method: "DELETE" });
+        await refreshServerWorkspace();
+        showToast(`${customer.name} archived.`);
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : "Could not archive this customer.");
+      }
+      return;
+    }
+    setCustomers((current) => current.filter((entry) => entry.id !== customer.id));
+    showToast(`${customer.name} archived.`);
   }
 
   async function saveProduct(product: Product, returnToProducts = false) {
+    const editingProduct = products.some((entry) => entry.id === product.id);
     if (mode === "server") {
       try {
-        await apiRequest("/products", {
-          method: "POST",
+        await apiRequest(editingProduct ? `/products/${product.id}` : "/products", {
+          method: editingProduct ? "PATCH" : "POST",
           body: JSON.stringify({
             name: product.name,
             description: product.description,
             category: product.category,
+            kind: product.kind ?? "product",
+            code: product.code ?? "",
+            unitOfMeasure: product.unitOfMeasure ?? "unit",
             unitPriceCents: product.priceCents,
+            taxRateBps: product.taxRateBps ?? null,
           }),
         });
         await refreshServerWorkspace();
-        if (returnToProducts) navigate("Products");
+        setProductToEdit(null);
+        if (returnToProducts) navigate(product.kind === "service" ? "Services" : "Products");
         else setDialog(null);
-        showToast("Product added to your catalog.");
+        showToast(editingProduct
+          ? `${product.kind === "service" ? "Service" : "Product"} updated.`
+          : product.kind === "service" ? "Service added to your catalog." : "Product added to your catalog.");
       } catch (error) {
         showToast(error instanceof Error ? error.message : "Could not add this product.");
       }
       return;
     }
-    setProducts((current) => [product, ...current]);
-    if (returnToProducts) navigate("Products");
+    setProducts((current) => editingProduct
+      ? current.map((entry) => entry.id === product.id ? product : entry)
+      : [product, ...current]);
+    setProductToEdit(null);
+    if (returnToProducts) navigate(product.kind === "service" ? "Services" : "Products");
     else setDialog(null);
-    showToast("Product added to your catalog.");
+    showToast(editingProduct
+      ? `${product.kind === "service" ? "Service" : "Product"} updated.`
+      : product.kind === "service" ? "Service added to your catalog." : "Product added to your catalog.");
+  }
+
+  async function archiveProduct(product: Product) {
+    if (!window.confirm(`Archive ${product.kind === "service" ? "service" : "product"} "${product.name}"? It will no longer be available for new invoices.`)) return;
+    if (mode === "server") {
+      try {
+        await apiRequest(`/products/${product.id}`, { method: "DELETE" });
+        await refreshServerWorkspace();
+        showToast(`${product.name} archived.`);
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : "Could not archive this catalog item.");
+      }
+      return;
+    }
+    setProducts((current) => current.filter((entry) => entry.id !== product.id));
+    showToast(`${product.name} archived.`);
   }
 
   function openInvoice(invoice: Invoice) {
@@ -903,7 +976,7 @@ function App() {
         <nav className="top-navigation" aria-label="Quick navigation">
           <div className="top-navigation-links">
             {quickNavigation.filter((item) => mode === "server" || ["Dashboard", "Invoice Management", "Customers", "Products", "Payments", "Quotations", "Reports & Analytics", "Subscription Plan"].includes(item.label))
-              .map((item) => <button key={item.view} className={`top-navigation-link ${view === item.view || (item.view === "Invoices" && ["Create Invoice", "All Invoices", "Draft Invoices", "Sent Invoices", "Paid Invoices", "Unpaid Invoices", "Overdue Invoices", "Cancelled Invoices", "Proformas", "Quotations", "Recurring", "Adjustments"].includes(view)) || (item.view === "Customers" && ["Add Customer", "Customer Statements", "Customer Transactions"].includes(view)) || (item.view === "Products" && view === "Add Product") || (item.view === "Payments" && view === "Record Payment") ? "top-navigation-link-active" : ""}`} onClick={() => navigate(item.view)}>{item.label}</button>)}
+              .map((item) => <button key={item.view} className={`top-navigation-link ${view === item.view || (item.view === "Invoices" && ["Create Invoice", "All Invoices", "Draft Invoices", "Sent Invoices", "Paid Invoices", "Unpaid Invoices", "Overdue Invoices", "Cancelled Invoices", "Proformas", "Quotations", "Recurring", "Adjustments"].includes(view)) || (item.view === "Customers" && ["Add Customer", "Edit Customer", "Customer Statements", "Customer Transactions"].includes(view)) || (item.view === "Products" && ["Add Product", "Add Service", "Services", "Categories", "Units of Measure"].includes(view)) || (item.view === "Payments" && ["Record Payment", "All Payments", "Outstanding Payments", "Payment Methods"].includes(view)) ? "top-navigation-link-active" : ""}`} onClick={() => navigate(item.view)}>{item.label}</button>)}
             {isPlatformAdmin && <button className={`top-navigation-link ${view === "Platform admin" ? "top-navigation-link-active" : ""}`} onClick={() => navigate("Platform admin")}>Platform admin</button>}
           </div>
         </nav>
@@ -945,17 +1018,60 @@ function App() {
           title={view === "Invoices" || view === "All Invoices" ? "All Invoices" : view}
           showStatusFilters={view === "Invoices" || view === "All Invoices"}
           />}
-          {view === "Customers" && <CustomersPage customers={filteredCustomers.map((customer) => ({ ...customer, invoiceCount: invoices.filter((invoice) => invoice.customerId === customer.id).length }))} totalCount={customers.length} search={search} onNew={() => navigate("Add Customer")} />}
+          {view === "Customers" && <CustomersPage
+            customers={filteredCustomers.map((customer) => ({ ...customer, invoiceCount: invoices.filter((invoice) => invoice.customerId === customer.id).length }))}
+            totalCount={customers.length}
+            search={search}
+            onNew={() => navigate("Add Customer")}
+            onEdit={(customer) => {
+              setCustomerToEdit(customer);
+              setExpandedMenu("Customers");
+              navigate("Edit Customer", true);
+            }}
+            onArchive={(customer) => void archiveCustomer(customer)}
+          />}
           {view === "Add Customer" && <RecordDialog key="customer-page" kind="customer" page onClose={() => navigate("Customers")} onSave={(customer) => void saveCustomer(customer, true)} />}
+          {view === "Edit Customer" && customerToEdit && <RecordDialog
+            key={`customer-edit-${customerToEdit.id}`}
+            kind="customer"
+            page
+            initialCustomer={customerToEdit}
+            onClose={() => { setCustomerToEdit(null); navigate("Customers"); }}
+            onSave={(customer) => void saveCustomer(customer, true)}
+          />}
           {view === "Customer Statements" && <CustomerStatementsPage customers={customers} invoices={invoices} payments={payments} currency={settings.currency} />}
           {view === "Customer Transactions" && <CustomerTransactionsPage customers={customers} invoices={invoices} payments={payments} />}
-          {view === "Products" && <ProductsPage products={filteredProducts} totalCount={products.length} currency={settings.currency} search={search} onNew={() => navigate("Add Product")} />}
+          {view === "Products" && <ProductsPage
+            products={filteredProducts}
+            totalCount={products.filter((product) => (product.kind ?? "product") === "product").length}
+            currency={settings.currency}
+            search={search}
+            onNew={() => navigate("Add Product")}
+            itemKind="product"
+            onEdit={(product) => { setProductToEdit(product); setDialog("product"); }}
+            onArchive={(product) => void archiveProduct(product)}
+          />}
           {view === "Add Product" && <RecordDialog key="product-page" kind="product" page onClose={() => navigate("Products")} onSave={(product) => void saveProduct(product, true)} />}
-          {view === "Payments" && <PaymentsPage payments={filteredPayments} totalCount={payments.length} currency={settings.currency} search={search} onNew={() => navigate("Record Payment")} onOpenInvoice={(payment) => {
+          {view === "Services" && <ProductsPage
+            products={filteredServices}
+            totalCount={products.filter((product) => product.kind === "service").length}
+            currency={settings.currency}
+            search={search}
+            onNew={() => navigate("Add Service")}
+            itemKind="service"
+            onEdit={(product) => { setProductToEdit(product); setDialog("product"); }}
+            onArchive={(product) => void archiveProduct(product)}
+          />}
+          {view === "Add Service" && <RecordDialog key="service-page" kind="service" page onClose={() => navigate("Services")} onSave={(product) => void saveProduct(product, true)} />}
+          {view === "Categories" && <CatalogCategoriesPage products={products} onAdd={() => navigate("Add Product")} />}
+          {view === "Units of Measure" && <UnitsOfMeasurePage products={products} onAdd={() => navigate("Add Product")} />}
+          {(view === "Payments" || view === "All Payments") && <PaymentsPage payments={filteredPayments} totalCount={payments.length} currency={settings.currency} search={search} onNew={() => navigate("Record Payment")} onOpenInvoice={(payment) => {
             const invoice = invoices.find((entry) => entry.id === payment.invoiceId);
             if (invoice) openInvoice(invoice);
-          }} />}
+          }} title={view === "All Payments" ? "All payments" : "Payment history"} />}
           {view === "Record Payment" && <PaymentDialog key="payment-page" invoices={invoices} currency={settings.currency} page onClose={() => navigate("Payments")} onSave={(payment) => void savePayment(payment, true)} />}
+          {view === "Outstanding Payments" && <OutstandingPaymentsPage invoices={filteredInvoices} currency={settings.currency} onOpen={openInvoice} />}
+          {view === "Payment Methods" && <PaymentMethodsPage />}
           {view === "Expenses" && mode === "server" && <ExpensesPage currency={settings.currency} canWrite={["owner", "admin", "finance_manager", "accountant"].includes(userRole)} />}
           {view === "Suppliers" && mode === "server" && <SuppliersPage canWrite={["owner", "admin", "finance_manager", "accountant"].includes(userRole)} />}
           {view === "Adjustments" && mode === "server" && <AdjustmentNotesPage invoices={invoices} currency={settings.currency} canWrite={["owner", "admin", "finance_manager", "accountant", "sales_officer"].includes(session?.tenants.find((tenant) => tenant.id === session.activeTenantId)?.role ?? "")} onChanged={refreshServerWorkspace} />}
@@ -990,8 +1106,14 @@ function App() {
       </main>
 
       {dialog === "invoice" && <InvoiceDialog key={`${invoiceDialogSource?.id ?? "new"}-${isEditingInvoice}`} customers={customers} products={products} settings={settings} initialInvoice={invoiceDialogSource} isEditing={isEditingInvoice} currency={settings.currency} taxRateBps={settings.taxRateBps} invoiceNumber={isEditingInvoice && invoiceDialogSource ? invoiceDialogSource.number : mode === "server" ? "Assigned when saved" : getInvoiceNumber(invoices)} serverMode={mode === "server"} onClose={() => { setDialog(null); setInvoiceDialogSource(null); setIsEditingInvoice(false); }} onManageBranding={() => { setDialog(null); setInvoiceDialogSource(null); setIsEditingInvoice(false); navigate("Settings"); }} onSave={saveInvoice} />}
-      {dialog === "customer" && <RecordDialog kind="customer" onClose={() => setDialog(null)} onSave={saveCustomer} />}
-      {dialog === "product" && <RecordDialog kind="product" onClose={() => setDialog(null)} onSave={saveProduct} />}
+      {dialog === "customer" && <RecordDialog kind="customer" onClose={() => { setDialog(null); setCustomerToEdit(null); }} onSave={saveCustomer} />}
+      {dialog === "product" && <RecordDialog
+        key={productToEdit?.id ?? "new-product"}
+        kind={productToEdit?.kind === "service" ? "service" : "product"}
+        initialProduct={productToEdit ?? undefined}
+        onClose={() => { setDialog(null); setProductToEdit(null); }}
+        onSave={saveProduct}
+      />}
       {dialog === "payment" && <PaymentDialog invoices={invoices} currency={settings.currency} onClose={() => setDialog(null)} onSave={savePayment} />}
       {dialog === "detail" && selectedInvoice && <InvoiceDetail invoice={selectedInvoice} settings={settings} payments={payments} serverMode={mode === "server"} canWriteInvoices={mode !== "server" || ["owner", "admin", "finance_manager", "accountant", "sales_officer"].includes(session?.tenants.find((tenant) => tenant.id === session.activeTenantId)?.role ?? "")} onClose={() => setDialog(null)} onEditDraft={() => openInvoiceDesigner(selectedInvoice, true)} onDuplicate={() => openInvoiceDesigner(selectedInvoice, false)} onRecordPayment={() => setDialog("payment")} onIssue={() => void issueInvoice(selectedInvoice)} onVoid={() => void voidInvoice(selectedInvoice)} onCreateDeliveryNote={() => setDialog("delivery-note")} onDownloadDeliveryNote={() => selectedInvoice.deliveryNoteId && selectedInvoice.deliveryNoteNumber && void downloadDeliveryNotePdf(selectedInvoice.deliveryNoteId, selectedInvoice.deliveryNoteNumber)} onDownloadInvoice={() => void downloadInvoicePdf(selectedInvoice)} onDownloadReceipt={(payment) => void downloadPaymentReceipt(payment)} />}
       {dialog === "delivery-note" && selectedInvoice && <DeliveryNoteDialog invoice={selectedInvoice} onClose={() => setDialog("detail")} onSave={(input) => saveDeliveryNote(selectedInvoice, input)} />}
@@ -1147,13 +1269,20 @@ function PageHeader({ eyebrow, title, description, action }: { eyebrow: string; 
   return <div className="page-heading"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1><p>{description}</p></div>{action && <div className="heading-actions">{action}</div>}</div>;
 }
 
-function CustomersPage({ customers, totalCount, search, onNew }: { customers: Customer[]; totalCount: number; search: string; onNew: () => void }) {
+function CustomersPage({ customers, totalCount, search, onNew, onEdit, onArchive }: {
+  customers: Customer[];
+  totalCount: number;
+  search: string;
+  onNew: () => void;
+  onEdit: (customer: Customer) => void;
+  onArchive: (customer: Customer) => void;
+}) {
   return <>
     <PageHeader eyebrow="YOUR CONTACTS" title="Customers" description="A home for the people and businesses you work with." action={<button className="button button-primary" onClick={onNew}><Plus size={17} /> Add customer</button>} />
     <div className="panel listing-panel">
       <div className="list-toolbar simple-toolbar"><div><strong>{totalCount} customers</strong><span> · Keep your client details close at hand.</span></div><span className="toolbar-note"><Users size={15} /> Customer directory</span></div>
-      {customers.length === 0 ? <EmptyState title="No customers found" description={search ? "Try a different search." : "Add a customer to get started."} action={!search && <button className="button button-primary" onClick={onNew}><Plus size={16} /> Add customer</button>} /> : <div className="table-scroll"><table className="data-table"><thead><tr><th>CUSTOMER</th><th>COMPANY</th><th>PHONE</th><th>LOCATION</th><th>INVOICES</th><th><span className="sr-only">Action</span></th></tr></thead><tbody>
-        {customers.map((customer) => <tr key={customer.id}><td><div className="customer-cell"><Avatar name={customer.name} color={customer.color} /><span><strong>{customer.name}</strong><small>{customer.email}</small></span></div></td><td>{customer.company || "—"}</td><td>{customer.phone || "—"}</td><td>{customer.address || "—"}</td><td><span className="count-chip">{customer.invoiceCount ?? "—"}</span></td><td><button className="icon-button" aria-label={`Customer options for ${customer.name}`}><MoreHorizontal size={18} /></button></td></tr>)}
+      {customers.length === 0 ? <EmptyState title="No customers found" description={search ? "Try a different search." : "Add a customer to get started."} action={!search && <button className="button button-primary" onClick={onNew}><Plus size={16} /> Add customer</button>} /> : <div className="table-scroll"><table className="data-table"><thead><tr><th>CUSTOMER</th><th>COMPANY</th><th>PHONE</th><th>LOCATION</th><th>INVOICES</th><th>ACTIONS</th></tr></thead><tbody>
+        {customers.map((customer) => <tr key={customer.id}><td><div className="customer-cell"><Avatar name={customer.name} color={customer.color} /><span><strong>{customer.name}</strong><small>{customer.email}</small></span></div></td><td>{customer.company || "—"}</td><td>{customer.phone || "—"}</td><td>{customer.address || "—"}</td><td><span className="count-chip">{customer.invoiceCount ?? "—"}</span></td><td><div className="record-row-actions"><button type="button" className="button button-quiet" onClick={() => onEdit(customer)}>Edit</button><button type="button" className="button button-danger-outline" onClick={() => onArchive(customer)}>Archive</button></div></td></tr>)}
       </tbody></table></div>}
       <div className="table-footer"><span>Showing <strong>{customers.length}</strong> of <strong>{totalCount}</strong> customers</span></div>
     </div>
@@ -1246,23 +1375,76 @@ function CustomerLedger({ customer, invoices, payments }: { customer: Customer; 
   </table></div>;
 }
 
-function ProductsPage({ products, totalCount, currency, search, onNew }: { products: Product[]; totalCount: number; currency: string; search: string; onNew: () => void }) {
+function ProductsPage({ products, totalCount, currency, search, onNew, itemKind, onEdit, onArchive }: {
+  products: Product[];
+  totalCount: number;
+  currency: string;
+  search: string;
+  onNew: () => void;
+  itemKind: "product" | "service";
+  onEdit: (product: Product) => void;
+  onArchive: (product: Product) => void;
+}) {
+  const isService = itemKind === "service";
+  const itemName = isService ? "service" : "product";
   return <>
-    <PageHeader eyebrow="WHAT YOU OFFER" title="Products & services" description="Keep your billable items organised and ready to add to an invoice." action={<button className="button button-primary" onClick={onNew}><Plus size={17} /> Add product</button>} />
+    <PageHeader eyebrow={isService ? "SERVICES YOU OFFER" : "PRODUCT CATALOG"} title={isService ? "Services" : "Products"} description={`Manage your ${itemName}s and choose them directly when creating an invoice.`} action={<button className="button button-primary" onClick={onNew}><Plus size={17} /> Add {itemName}</button>} />
     <div className="panel listing-panel">
-      <div className="list-toolbar simple-toolbar"><div><strong>{totalCount} items</strong><span> · Your billable products and services.</span></div><span className="toolbar-note"><Package size={15} /> Product catalog</span></div>
-      {products.length === 0 ? <EmptyState title="Your catalog is empty" description={search ? "Try a different search." : "Add a product or service to speed up invoice creation."} action={!search && <button className="button button-primary" onClick={onNew}><Plus size={16} /> Add product</button>} /> : <div className="table-scroll"><table className="data-table"><thead><tr><th>ITEM</th><th>CATEGORY</th><th>DESCRIPTION</th><th>UNIT PRICE</th><th><span className="sr-only">Action</span></th></tr></thead><tbody>
-        {products.map((product) => <tr key={product.id}><td><div className="product-cell"><span className="product-icon"><Package size={17} /></span><strong>{product.name}</strong></div></td><td><span className="category-pill">{product.category}</span></td><td>{product.description || "—"}</td><td><strong className="amount-cell">{formatMoney(product.priceCents, currency)}</strong></td><td><button className="icon-button" aria-label={`Options for ${product.name}`}><MoreHorizontal size={18} /></button></td></tr>)}
+      <div className="list-toolbar simple-toolbar"><div><strong>{totalCount} {itemName}{totalCount === 1 ? "" : "s"}</strong><span> · Your billable {isService ? "services" : "products"}.</span></div><span className="toolbar-note"><Package size={15} /> {isService ? "Service catalog" : "Product catalog"}</span></div>
+      {products.length === 0 ? <EmptyState title={`No ${itemName}s found`} description={search ? "Try a different search." : `Add a ${itemName} to speed up invoice creation.`} action={!search && <button className="button button-primary" onClick={onNew}><Plus size={16} /> Add {itemName}</button>} /> : <div className="table-scroll"><table className="data-table"><thead><tr><th>{isService ? "SERVICE" : "PRODUCT"}</th><th>{isService ? "SERVICE CODE" : "SKU"}</th>{!isService && <th>CATEGORY</th>}<th>DESCRIPTION</th><th>{isService ? "PRICE" : "UNIT PRICE"}</th><th>TAX</th><th>ACTIONS</th></tr></thead><tbody>
+        {products.map((product) => <tr key={product.id}>
+          <td><div className="product-cell"><span className="product-icon"><Package size={17} /></span><strong>{product.name}</strong></div></td>
+          <td>{product.code || "—"}</td>
+          {!isService && <td><span className="category-pill">{product.category || "General"}</span></td>}
+          <td>{product.description || "—"}</td>
+          <td><strong className="amount-cell">{formatMoney(product.priceCents, currency)}</strong></td>
+          <td>{product.taxRateBps == null ? "Default" : `${(product.taxRateBps / 100).toFixed(2)}%`}</td>
+          <td><div className="record-row-actions"><button type="button" className="button button-quiet" onClick={() => onEdit(product)}>Edit</button><button type="button" className="button button-danger-outline" onClick={() => onArchive(product)}>Archive</button></div></td>
+        </tr>)}
       </tbody></table></div>}
       <div className="table-footer"><span>Showing <strong>{products.length}</strong> of <strong>{totalCount}</strong> items</span></div>
     </div>
   </>;
 }
 
-function PaymentsPage({ payments, totalCount, currency, search, onNew, onOpenInvoice }: { payments: Payment[]; totalCount: number; currency: string; search: string; onNew: () => void; onOpenInvoice: (payment: Payment) => void }) {
+function CatalogCategoriesPage({ products, onAdd }: { products: Product[]; onAdd: () => void }) {
+  const categories = [...products.filter((product) => (product.kind ?? "product") === "product").reduce((counts, product) => {
+    const category = product.category.trim() || "General";
+    counts.set(category, (counts.get(category) ?? 0) + 1);
+    return counts;
+  }, new Map<string, number>())].sort(([left], [right]) => left.localeCompare(right));
+  return <>
+    <PageHeader eyebrow="PRODUCT ORGANIZATION" title="Categories" description="Categories are assigned to products in the product form and summarized here." action={<button className="button button-primary" onClick={onAdd}><Plus size={17} /> Add product</button>} />
+    <div className="panel listing-panel">
+      {categories.length === 0 ? <EmptyState title="No product categories yet" description="Add a product and enter a category to start organizing your catalog." action={<button className="button button-primary" onClick={onAdd}><Plus size={16} /> Add product</button>} /> : <div className="table-scroll"><table className="data-table">
+        <thead><tr><th>CATEGORY</th><th>PRODUCTS</th></tr></thead>
+        <tbody>{categories.map(([category, count]) => <tr key={category}><td><span className="category-pill">{category}</span></td><td>{count}</td></tr>)}</tbody>
+      </table></div>}
+    </div>
+  </>;
+}
+
+function UnitsOfMeasurePage({ products, onAdd }: { products: Product[]; onAdd: () => void }) {
+  const units = [...products.reduce((counts, product) => {
+    const unit = product.unitOfMeasure?.trim() || "unit";
+    counts.set(unit, (counts.get(unit) ?? 0) + 1);
+    return counts;
+  }, new Map<string, number>())].sort(([left], [right]) => left.localeCompare(right));
+  return <>
+    <PageHeader eyebrow="PRODUCT ORGANIZATION" title="Units of measure" description="Review the units currently used in your catalog. Choose or enter a unit when adding a product." action={<button className="button button-primary" onClick={onAdd}><Plus size={17} /> Add product</button>} />
+    <div className="panel listing-panel">
+      {units.length === 0 ? <EmptyState title="No catalog units yet" description="Units you use on products will appear here." action={<button className="button button-primary" onClick={onAdd}><Plus size={16} /> Add product</button>} /> : <div className="table-scroll"><table className="data-table">
+        <thead><tr><th>UNIT</th><th>CATALOG ITEMS</th></tr></thead>
+        <tbody>{units.map(([unit, count]) => <tr key={unit}><td><span className="category-pill">{unit}</span></td><td>{count}</td></tr>)}</tbody>
+      </table></div>}
+    </div>
+  </>;
+}
+
+function PaymentsPage({ payments, totalCount, currency, search, onNew, onOpenInvoice, title }: { payments: Payment[]; totalCount: number; currency: string; search: string; onNew: () => void; onOpenInvoice: (payment: Payment) => void; title: string }) {
   const total = formatCurrencyTotals(payments.map((payment) => ({ amountCents: payment.amountCents, currency: payment.currency })), currency);
   return <>
-    <PageHeader eyebrow="MONEY IN" title="Payments" description="A clear record of every payment received from your customers." action={<button className="button button-primary" onClick={onNew}><Plus size={17} /> Record payment</button>} />
+    <PageHeader eyebrow="MONEY IN" title={title} description="A clear record of every payment received from your customers." action={<button className="button button-primary" onClick={onNew}><Plus size={17} /> Record payment</button>} />
     <div className="mini-stats-row"><div className="panel mini-stat"><span>Total received {search && "in results"}</span><strong>{total}</strong></div><div className="panel mini-stat"><span>Transactions</span><strong>{payments.length}</strong></div><div className="panel mini-stat"><span>Payment methods</span><strong>{new Set(payments.map((payment) => payment.method)).size}</strong></div></div>
     <div className="panel listing-panel">
       <div className="list-toolbar simple-toolbar"><div><strong>Payment history</strong><span> · {totalCount} recorded transactions.</span></div><span className="toolbar-note"><CreditCard size={15} /> All transactions</span></div>
@@ -1270,6 +1452,59 @@ function PaymentsPage({ payments, totalCount, currency, search, onNew, onOpenInv
         {payments.map((payment) => <tr key={payment.id} onClick={() => onOpenInvoice(payment)}><td><button className="table-primary-link" onClick={(event) => { event.stopPropagation(); onOpenInvoice(payment); }}>{payment.invoiceNumber}</button></td><td><strong>{payment.customerName}</strong></td><td>{formatDate(payment.date)}</td><td><span className="category-pill">{payment.method}</span></td><td className="reference-cell">{payment.reference}</td><td><strong className="payment-positive">+{formatMoney(payment.amountCents, payment.currency)}</strong></td><td><button className="icon-button" aria-label={`Open invoice ${payment.invoiceNumber}`} onClick={(event) => { event.stopPropagation(); onOpenInvoice(payment); }}><ArrowRight size={16} /></button></td></tr>)}
       </tbody></table></div>}
       <div className="table-footer"><span>Showing <strong>{payments.length}</strong> of <strong>{totalCount}</strong> payments</span></div>
+    </div>
+  </>;
+}
+
+function OutstandingPaymentsPage({ invoices, currency, onOpen }: { invoices: Invoice[]; currency: string; onOpen: (invoice: Invoice) => void }) {
+  const outstandingBalance = formatCurrencyTotals(invoices.map((invoice) => ({
+    amountCents: Math.max(0, invoice.totalCents - invoice.amountPaidCents - (invoice.creditedCents ?? 0)),
+    currency: invoice.currency,
+  })), currency);
+  return <>
+    <PageHeader eyebrow="MONEY DUE" title="Outstanding payments" description="Track unpaid invoice balances and open an invoice to record a full or partial payment." />
+    <div className="mini-stats-row"><div className="panel mini-stat"><span>Invoices awaiting payment</span><strong>{invoices.length}</strong></div><div className="panel mini-stat"><span>Outstanding balance</span><strong>{outstandingBalance}</strong></div></div>
+    <div className="panel listing-panel">
+      {invoices.length === 0 ? <EmptyState title="Nothing outstanding" description="Issued invoices with a remaining balance will appear here." /> : <div className="table-scroll"><table className="data-table">
+        <thead><tr><th>INVOICE</th><th>CUSTOMER</th><th>DUE DATE</th><th>INVOICE TOTAL</th><th>PAID</th><th>BALANCE DUE</th><th>STATUS</th><th>ACTION</th></tr></thead>
+        <tbody>{invoices.map((invoice) => {
+          const balance = Math.max(0, invoice.totalCents - invoice.amountPaidCents - (invoice.creditedCents ?? 0));
+          return <tr key={invoice.id}>
+            <td><button className="table-primary-link" onClick={() => onOpen(invoice)}>{invoice.number}</button></td>
+            <td><strong>{invoice.customerName}</strong></td>
+            <td>{formatDate(invoice.dueDate)}</td>
+            <td>{formatMoney(invoice.totalCents, invoice.currency)}</td>
+            <td>{formatMoney(invoice.amountPaidCents, invoice.currency)}</td>
+            <td><strong className="amount-cell">{formatMoney(balance, invoice.currency)}</strong></td>
+            <td><StatusBadge status={getInvoiceStatus(invoice)} /></td>
+            <td><button className="button button-secondary quote-convert" onClick={() => onOpen(invoice)}>Open invoice</button></td>
+          </tr>;
+        })}</tbody>
+      </table></div>}
+    </div>
+  </>;
+}
+
+function PaymentMethodsPage() {
+  const methods = [
+    { name: "M-Pesa", description: "Mobile-money payments; add the transaction code as the reference." },
+    { name: "Bank transfer", description: "Record the bank reference or deposit identifier." },
+    { name: "Cash", description: "Log cash received against an invoice." },
+    { name: "Card", description: "Record card payments processed through your existing terminal." },
+    { name: "Cheque", description: "Record the cheque number in the transaction reference." },
+    { name: "Other", description: "Use for another offline or externally processed payment method." },
+  ];
+  return <>
+    <PageHeader eyebrow="PAYMENT OPTIONS" title="Payment methods" description="These methods are available when recording customer payments. External payment processing is not connected here." />
+    <div className="panel listing-panel">
+      <div className="table-scroll"><table className="data-table">
+        <thead><tr><th>METHOD</th><th>HOW TO RECORD IT</th><th>AVAILABILITY</th></tr></thead>
+        <tbody>{methods.map((method) => <tr key={method.name}>
+          <td><strong>{method.name}</strong></td>
+          <td>{method.description}</td>
+          <td><span className="category-pill">Supported</span></td>
+        </tr>)}</tbody>
+      </table></div>
     </div>
   </>;
 }

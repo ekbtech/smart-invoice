@@ -177,7 +177,11 @@ export default function InvoiceDialog({
 
   function selectProduct(productId: string, itemId: string) {
     const product = products.find((entry) => entry.id === productId);
-    if (product) updateItem(itemId, { description: product.name, unitPriceCents: product.priceCents });
+    if (product) updateItem(itemId, {
+      description: product.name,
+      unitPriceCents: product.priceCents,
+      taxRateBps: product.taxRateBps ?? undefined,
+    });
   }
 
   function selectTemplate(template: InvoiceTemplate) {

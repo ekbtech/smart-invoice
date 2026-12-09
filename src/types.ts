@@ -16,6 +16,10 @@ export type Product = {
   description: string;
   category: string;
   priceCents: number;
+  kind?: "product" | "service";
+  code?: string;
+  unitOfMeasure?: string;
+  taxRateBps?: number | null;
 };
 
 export type InvoiceItem = {
@@ -152,12 +156,20 @@ export type View =
   | "Invoice Designer"
   | "Customers"
   | "Add Customer"
+  | "Edit Customer"
   | "Customer Statements"
   | "Customer Transactions"
   | "Products"
   | "Add Product"
+  | "Services"
+  | "Add Service"
+  | "Categories"
+  | "Units of Measure"
   | "Payments"
+  | "All Payments"
   | "Record Payment"
+  | "Outstanding Payments"
+  | "Payment Methods"
   | "Adjustments"
   | "Proformas"
   | "Quotations"

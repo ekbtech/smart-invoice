@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { businessUserSchema, calculateExpenseTax, calculateInvoice, createInvoiceSchema, expenseSchema, loginSchema, registerSchema, supplierSchema } from "./domain.js";
+import { businessUserSchema, calculateExpenseTax, calculateInvoice, createInvoiceSchema, expenseSchema, loginSchema, productSchema, registerSchema, supplierSchema } from "./domain.js";
 
 test("login validates email and defaults to a temporary session", () => {
   const credentials = { email: "  OWNER@example.com ", password: "passphrase" };
@@ -95,6 +95,23 @@ test("supplier and expense inputs are validated and normalized", () => {
   const expense = expenseSchema.parse({
     expenseDate: "2026-03-10", category: "Supplies", description: "Printer paper",
     subtotalCents: 10000, taxRateBps: 1600, currency: "KES",
+  });
+
+  test("product and service catalog inputs retain type, code, unit, and tax", () => {
+    const service = productSchema.parse({
+      kind: "service",
+      name: "  Consulting ",
+      code: "CONSULT-01",
+      unitOfMeasure: "hour",
+      unitPriceCents: 5000,
+      taxRateBps: 1600,
+    });
+    assert.equal(service.name, "Consulting");
+    assert.equal(service.kind, "service");
+    assert.equal(service.unitOfMeasure, "hour");
+    assert.equal(productSchema.safeParse({ ...service, kind: "subscription" }).success, false);
+    assert.equal(productSchema.safeParse({ ...service, unitOfMeasure: "" }).success, false);
+    assert.equal(productSchema.safeParse({ ...service, taxRateBps: 10001 }).success, false);
   });
   assert.equal(expense.supplierId, null);
   assert.equal(expenseSchema.safeParse({ ...expense, taxRateBps: 10001 }).success, false);

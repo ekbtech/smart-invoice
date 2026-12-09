@@ -64,7 +64,9 @@ type ApiCustomer = {
 };
 
 type ApiProduct = {
-  id: string; name: string; description: string | null; category: string | null; unitPriceCents: number | string;
+  id: string; name: string; description: string | null; category: string | null;
+  kind: "product" | "service"; code: string | null; unitOfMeasure: string;
+  taxRateBps: number | null; unitPriceCents: number | string;
 };
 
 type ApiInvoiceItem = {
@@ -158,6 +160,10 @@ export async function loadWorkspaceData(currentSettings: AppSettings): Promise<W
       description: product.description ?? "",
       category: product.category ?? "",
       priceCents: Number(product.unitPriceCents),
+      kind: product.kind,
+      code: product.code ?? "",
+      unitOfMeasure: product.unitOfMeasure,
+      taxRateBps: product.taxRateBps,
     })),
     invoices: apiInvoices.map((invoice) => ({
       id: invoice.id,

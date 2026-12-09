@@ -710,13 +710,14 @@ router.get("/products", requirePermission("products:read"), async (request, resp
   const { search, limit, offset } = pageQuery(request);
   const like = `%${search}%`;
   const [rows] = await pool.execute(
-    `SELECT id, name, description, category, unit_price_cents AS unitPriceCents,
+    `SELECT id, name, description, category, item_type AS kind, item_code AS code,
+            unit_of_measure AS unitOfMeasure, unit_price_cents AS unitPriceCents,
             tax_rate_bps AS taxRateBps, created_at AS createdAt
      FROM products
      WHERE tenant_id = ? AND archived_at IS NULL
-       AND (? = '' OR name LIKE ? OR description LIKE ? OR category LIKE ?)
+       AND (? = '' OR name LIKE ? OR description LIKE ? OR category LIKE ? OR item_code LIKE ?)
      ORDER BY name ASC LIMIT ? OFFSET ?`,
-    [request.tenant.id, search, like, like, like, limit, offset],
+    [request.tenant.id, search, like, like, like, like, limit, offset],
   );
   response.json({ data: rows.map((row) => ({ ...row, unitPriceCents: Number(row.unitPriceCents) })), meta: { limit, offset } });
 });
@@ -726,10 +727,11 @@ router.post("/products", requirePermission("products:write"), async (request, re
   const id = randomUUID();
   await inTransaction(async (connection) => {
     await connection.execute(
-      `INSERT INTO products (id, tenant_id, name, description, category, unit_price_cents, tax_rate_bps)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [id, request.tenant.id, input.name, input.description || null, input.category || null,
-        input.unitPriceCents, input.taxRateBps ?? null],
+      `INSERT INTO products
+       (id, tenant_id, item_type, name, description, category, item_code, unit_of_measure, unit_price_cents, tax_rate_bps)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, request.tenant.id, input.kind, input.name, input.description || null, input.category || null,
+        input.code || null, input.unitOfMeasure, input.unitPriceCents, input.taxRateBps ?? null],
     );
     await writeAudit(connection, {
       tenantId: request.tenant.id, userId: request.auth.userId, action: "product.created",
@@ -743,7 +745,10 @@ router.patch("/products/:id", requirePermission("products:write"), async (reques
   const id = routeId(request.params.id);
   const input = productSchema.partial().parse(request.body);
   if (Object.keys(input).length === 0) throw new HttpError(400, "EMPTY_UPDATE", "Provide at least one product field to update.");
-  const columns = { name: "name", description: "description", category: "category", unitPriceCents: "unit_price_cents", taxRateBps: "tax_rate_bps" };
+  const columns = {
+    kind: "item_type", name: "name", description: "description", category: "category",
+    code: "item_code", unitOfMeasure: "unit_of_measure", unitPriceCents: "unit_price_cents", taxRateBps: "tax_rate_bps",
+  };
   const entries = Object.entries(input);
   const [result] = await pool.execute(
     `UPDATE products SET ${entries.map(([key]) => `${columns[key]} = ?`).join(", ")}
