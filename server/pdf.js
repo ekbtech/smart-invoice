@@ -263,6 +263,35 @@ export async function createInvoicePdf(invoice) {
   return applyLetterhead(await result, invoice.business);
 }
 
+export async function createQuotationPdf(quotation) {
+  const { document, result } = newDocument();
+  if (Buffer.isBuffer(quotation.business?.letterhead)) document.y = 150;
+  else addHeader(
+    document,
+    quotation.business,
+    quotation.status === "draft" ? "DRAFT QUOTATION" : "QUOTATION",
+    quotation.quotationNumber,
+    undefined,
+    quotation.business?.invoiceLayout,
+  );
+  document.fillColor("#172033").font("Helvetica-Bold").fontSize(10).text("Prepared for");
+  document.font("Helvetica").fontSize(10).text(text(quotation.customer?.name || "Walk-in Customer"));
+  if (quotation.customer?.company) document.text(text(quotation.customer.company));
+  for (const value of [quotation.customer?.email, quotation.customer?.phone, quotation.customer?.billingAddress]) {
+    if (value) document.fillColor("#64748b").fontSize(9).text(text(value));
+  }
+  document.moveDown(0.6).fillColor("#172033").font("Helvetica-Bold").fontSize(9)
+    .text(`Issue date: ${date(quotation.issueDate)}    Valid until: ${date(quotation.expiryDate)}`);
+  document.moveDown(1);
+  addInvoiceItems(document, quotation.items, quotation.currency, "#172033");
+  document.moveDown(0.6);
+  addTotals(document, quotation, "#172033");
+  document.moveDown(0.8).font("Helvetica").fontSize(8).fillColor("#64748b")
+    .text("This quotation is an estimate and is subject to acceptance before invoicing.", { width: 500 });
+  document.end();
+  return applyLetterhead(await result, quotation.business);
+}
+
 export async function createReceiptPdf(receipt) {
   const { document, result } = newDocument();
   if (Buffer.isBuffer(receipt.business?.letterhead)) document.y = 150;

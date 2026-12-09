@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PDFDocument } from "pdf-lib";
-import { createDeliveryNotePdf, createInvoicePdf, createReceiptPdf } from "./pdf.js";
+import { createDeliveryNotePdf, createInvoicePdf, createQuotationPdf, createReceiptPdf } from "./pdf.js";
 
 test("invoice PDF contains a valid PDF document and invoice details", async () => {
   const pdf = await createInvoicePdf({
@@ -44,6 +44,27 @@ test("invoice PDF generates with an empty walk-in recipient", async () => {
     items: [{ description: "Consulting service", quantity: 1, unitPriceCents: 5000, lineTotalCents: 5000 }],
   });
   const document = await PDFDocument.load(pdf);
+  assert.equal(document.getPageCount(), 1);
+});
+
+test("quotation PDF generates with no customer details", async () => {
+  const pdf = await createQuotationPdf({
+    business: { name: "Example Business" },
+    customer: {},
+    quotationNumber: "INV-Q-2026-00001",
+    status: "draft",
+    issueDate: "2026-11-16",
+    expiryDate: "2026-11-30",
+    currency: "KES",
+    subtotalCents: 5000,
+    discountCents: 0,
+    taxRateBps: 1600,
+    taxCents: 800,
+    totalCents: 5800,
+    items: [{ description: "Consulting service", quantity: 1, unitPriceCents: 5000, lineTotalCents: 5000 }],
+  });
+  const document = await PDFDocument.load(pdf);
+  assert.ok(pdf.subarray(0, 8).toString("ascii").startsWith("%PDF-1."));
   assert.equal(document.getPageCount(), 1);
 });
 

@@ -642,6 +642,42 @@ function App() {
     }
   }
 
+  async function sendInvoiceEmail(invoice: Invoice) {
+    showInvoiceLoading("Sending your invoice email…", null);
+    try {
+      await apiRequest(`/invoices/${invoice.id}/email`, { method: "POST", body: "{}" });
+      showToast(`${invoice.number} was emailed successfully.`);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Could not email this invoice.");
+    } finally {
+      hideInvoiceLoading();
+    }
+  }
+
+  async function downloadQuotationPdf(quotation: Quotation) {
+    showInvoiceLoading("Preparing your quotation PDF…", null);
+    try {
+      await downloadPdf(`/quotations/${quotation.id}/pdf`, `${quotation.number}.pdf`);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Could not download this quotation.");
+    } finally {
+      hideInvoiceLoading();
+    }
+  }
+
+  async function sendQuotationEmail(quotation: Quotation) {
+    showInvoiceLoading("Sending your quotation email…", null);
+    try {
+      await apiRequest(`/quotations/${quotation.id}/email`, { method: "POST", body: "{}" });
+      setQuotations((current) => current.map((entry) => entry.id === quotation.id ? { ...entry, status: "sent" } : entry));
+      showToast(`${quotation.number} was emailed successfully.`);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Could not email this quotation.");
+    } finally {
+      hideInvoiceLoading();
+    }
+  }
+
   async function downloadDeliveryNotePdf(id: string, deliveryNumber: string) {
     showInvoiceLoading("Preparing your delivery note…", null);
     try {
@@ -1145,7 +1181,7 @@ function App() {
           {view === "Suppliers" && mode === "server" && <SuppliersPage canWrite={["owner", "admin", "finance_manager", "accountant"].includes(userRole)} />}
           {view === "Adjustments" && mode === "server" && <AdjustmentNotesPage invoices={invoices} currency={settings.currency} canWrite={["owner", "admin", "finance_manager", "accountant", "sales_officer"].includes(session?.tenants.find((tenant) => tenant.id === session.activeTenantId)?.role ?? "")} onChanged={refreshServerWorkspace} />}
           {view === "Proformas" && mode === "server" && <ProformasPage customers={customers} products={products} currency={settings.currency} taxRateBps={settings.taxRateBps} canWrite={["owner", "admin", "finance_manager", "accountant", "sales_officer"].includes(session?.tenants.find((tenant) => tenant.id === session.activeTenantId)?.role ?? "")} onChanged={refreshServerWorkspace} />}
-          {view === "Quotations" && <QuotationsPage quotations={quotations} onCreate={createQuotation} onConvert={convertQuotation} />}
+          {view === "Quotations" && <QuotationsPage quotations={quotations} serverMode={mode === "server"} onCreate={createQuotation} onConvert={convertQuotation} onDownload={(quotation) => void downloadQuotationPdf(quotation)} onSendEmail={(quotation) => void sendQuotationEmail(quotation)} />}
           {view === "Recurring" && mode === "server" && <RecurringInvoicesPage customers={customers} products={products} currency={settings.currency} taxRateBps={settings.taxRateBps} />}
           {view === "Reports" && <ReportsPage invoices={invoices} payments={payments} currency={settings.currency} onExport={mode === "server" ? (report) => void downloadReport(report) : undefined} />}
           {view === "Subscription plan" && mode === "server" && <SubscriptionPanel />}
@@ -1184,7 +1220,7 @@ function App() {
         onSave={saveProduct}
       />}
       {dialog === "payment" && <PaymentDialog invoices={invoices} currency={settings.currency} onClose={() => setDialog(null)} onSave={savePayment} />}
-      {dialog === "detail" && selectedInvoice && <InvoiceDetail invoice={selectedInvoice} settings={settings} payments={payments} serverMode={mode === "server"} canWriteInvoices={mode !== "server" || ["owner", "admin", "finance_manager", "accountant", "sales_officer"].includes(session?.tenants.find((tenant) => tenant.id === session.activeTenantId)?.role ?? "")} onClose={() => setDialog(null)} onEditDraft={() => openInvoiceDesigner(selectedInvoice, true)} onDuplicate={() => openInvoiceDesigner(selectedInvoice, false)} onRecordPayment={() => setDialog("payment")} onIssue={() => void issueInvoice(selectedInvoice)} onVoid={() => void voidInvoice(selectedInvoice)} onCreateDeliveryNote={() => setDialog("delivery-note")} onDownloadDeliveryNote={() => selectedInvoice.deliveryNoteId && selectedInvoice.deliveryNoteNumber && void downloadDeliveryNotePdf(selectedInvoice.deliveryNoteId, selectedInvoice.deliveryNoteNumber)} onDownloadInvoice={() => void downloadInvoicePdf(selectedInvoice)} onDownloadReceipt={(payment) => void downloadPaymentReceipt(payment)} />}
+      {dialog === "detail" && selectedInvoice && <InvoiceDetail invoice={selectedInvoice} settings={settings} payments={payments} serverMode={mode === "server"} canWriteInvoices={mode !== "server" || ["owner", "admin", "finance_manager", "accountant", "sales_officer"].includes(session?.tenants.find((tenant) => tenant.id === session.activeTenantId)?.role ?? "")} onClose={() => setDialog(null)} onEditDraft={() => openInvoiceDesigner(selectedInvoice, true)} onDuplicate={() => openInvoiceDesigner(selectedInvoice, false)} onRecordPayment={() => setDialog("payment")} onIssue={() => void issueInvoice(selectedInvoice)} onVoid={() => void voidInvoice(selectedInvoice)} onCreateDeliveryNote={() => setDialog("delivery-note")} onDownloadDeliveryNote={() => selectedInvoice.deliveryNoteId && selectedInvoice.deliveryNoteNumber && void downloadDeliveryNotePdf(selectedInvoice.deliveryNoteId, selectedInvoice.deliveryNoteNumber)} onDownloadInvoice={() => void downloadInvoicePdf(selectedInvoice)} onSendEmail={() => void sendInvoiceEmail(selectedInvoice)} onDownloadReceipt={(payment) => void downloadPaymentReceipt(payment)} />}
       {dialog === "delivery-note" && selectedInvoice && <DeliveryNoteDialog invoice={selectedInvoice} onClose={() => setDialog("detail")} onSave={(input) => saveDeliveryNote(selectedInvoice, input)} />}
       {dialog === "quotation" && <QuotationDialog customers={customers} products={products} currency={settings.currency} taxRateBps={settings.taxRateBps} onClose={() => setDialog(null)} onSave={saveQuotation} />}
       {dialog === "workspace" && session && <Modal title="Your businesses" subtitle="Each business has its own private records." onClose={() => setDialog(null)}><div className="workspace-options">{session.tenants.map((tenant) => <button key={tenant.id} className={`workspace-option ${tenant.id === session.activeTenantId ? "workspace-option-active" : ""}`} onClick={() => void switchTenant(tenant.id)}><span className="workspace-avatar">{tenant.name[0]?.toUpperCase()}</span><span><strong>{tenant.name}</strong><small>{tenant.role} · {tenant.currency}</small></span>{tenant.id === session.activeTenantId && <Check size={17} />}</button>)}<button className="button button-secondary add-business-button" onClick={() => setDialog("add-business")}><Plus size={16} /> Add another business</button></div></Modal>}
@@ -1578,12 +1614,19 @@ function PaymentMethodsPage() {
   </>;
 }
 
-function QuotationsPage({ quotations, onCreate, onConvert }: { quotations: Quotation[]; onCreate: () => void; onConvert: (quotation: Quotation) => void }) {
+function QuotationsPage({ quotations, serverMode, onCreate, onConvert, onDownload, onSendEmail }: {
+  quotations: Quotation[];
+  serverMode: boolean;
+  onCreate: () => void;
+  onConvert: (quotation: Quotation) => void;
+  onDownload: (quotation: Quotation) => void;
+  onSendEmail: (quotation: Quotation) => void;
+}) {
   return <>
     <PageHeader eyebrow="BEFORE THE INVOICE" title="Quotations" description="Share a clear estimate before work begins." action={<button className="button button-primary" onClick={onCreate}><Plus size={17} /> New quotation</button>} />
     {quotations.length === 0
       ? <div className="panel quotation-intro"><div className="quotation-art"><div className="quote-sheet"><span /><span /><span /><span /><strong /></div><span className="quotation-spark">✦</span></div><div><span className="eyebrow">START WITH A CLEAR QUOTE</span><h2>Agree on the details first.</h2><p>Create a professional estimate with itemised services, tax and an expiry date. Convert an accepted quotation into an invoice when you’re ready.</p><button className="button button-secondary" onClick={onCreate}><FilePlus2 size={16} /> Create your first quotation</button></div></div>
-      : <div className="panel listing-panel"><div className="list-toolbar simple-toolbar"><div><strong>{quotations.length} quotations</strong><span> · Your estimates and approvals.</span></div><span className="toolbar-note"><FilePlus2 size={15} /> Quotations</span></div><div className="table-scroll"><table className="data-table"><thead><tr><th>QUOTATION</th><th>CUSTOMER</th><th>ISSUED</th><th>EXPIRES</th><th>AMOUNT</th><th>STATUS</th><th>ACTION</th></tr></thead><tbody>{quotations.map((quotation) => <tr key={quotation.id}><td><strong className="table-primary-link">{quotation.number}</strong></td><td>{quotation.customerName || "Walk-in Customer"}</td><td>{formatDate(quotation.issueDate)}</td><td>{formatDate(quotation.expiryDate)}</td><td><strong className="amount-cell">{formatMoney(quotation.totalCents, quotation.currency)}</strong></td><td><span className={`status-pill status-${quotation.status === "converted" ? "paid" : quotation.status === "expired" || quotation.status === "rejected" ? "overdue" : "pending"}`}><span className="status-dot" />{quotation.status}</span></td><td>{["draft", "accepted"].includes(quotation.status) && <button className="button button-secondary quote-convert" onClick={() => onConvert(quotation)}>Convert to invoice</button>}</td></tr>)}</tbody></table></div></div>}
+      : <div className="panel listing-panel"><div className="list-toolbar simple-toolbar"><div><strong>{quotations.length} quotations</strong><span> · Your estimates and approvals.</span></div><span className="toolbar-note"><FilePlus2 size={15} /> Quotations</span></div><div className="table-scroll"><table className="data-table"><thead><tr><th>QUOTATION</th><th>CUSTOMER</th><th>ISSUED</th><th>EXPIRES</th><th>AMOUNT</th><th>STATUS</th><th>ACTION</th></tr></thead><tbody>{quotations.map((quotation) => <tr key={quotation.id}><td><strong className="table-primary-link">{quotation.number}</strong></td><td>{quotation.customerName || "Walk-in Customer"}</td><td>{formatDate(quotation.issueDate)}</td><td>{formatDate(quotation.expiryDate)}</td><td><strong className="amount-cell">{formatMoney(quotation.totalCents, quotation.currency)}</strong></td><td><span className={`status-pill status-${quotation.status === "converted" ? "paid" : quotation.status === "expired" || quotation.status === "rejected" ? "overdue" : "pending"}`}><span className="status-dot" />{quotation.status}</span></td><td><div className="record-row-actions">{serverMode && <><button className="button button-quiet" onClick={() => onDownload(quotation)}>Download PDF</button>{["draft", "sent"].includes(quotation.status) && <button className="button button-quiet" disabled={!quotation.customerEmail} title={quotation.customerEmail ? "Send quotation by email" : "Add a recipient email before sending"} onClick={() => onSendEmail(quotation)}>Send email</button>}</>}{["draft", "accepted"].includes(quotation.status) && <button className="button button-secondary quote-convert" onClick={() => onConvert(quotation)}>Convert to invoice</button>}</div></td></tr>)}</tbody></table></div></div>}
   </>;
 }
 

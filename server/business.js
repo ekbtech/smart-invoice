@@ -7,8 +7,9 @@ import { pool, inTransaction } from "./db.js";
 import { businessUserSchema, calculateExpenseTax, calculateInvoice, createInvoiceSchema, createQuotationSchema, customerSchema, expenseSchema, invoiceDesignConfigSchema, paymentSchema, productSchema, supplierSchema, tenantSettingsSchema } from "./domain.js";
 import { HttpError } from "./errors.js";
 import { detectInvoicePhotoMimeType, detectLetterheadMimeType, detectLogoMimeType } from "./branding.js";
+import { documentMailer } from "./email.js";
 import { imageFromSnapshot, snapshotImage } from "./invoice-assets.js";
-import { createDeliveryNotePdf, createInvoicePdf, createReceiptPdf } from "./pdf.js";
+import { createDeliveryNotePdf, createInvoicePdf, createQuotationPdf, createReceiptPdf } from "./pdf.js";
 import { addDays } from "./recurring-domain.js";
 import { assertInvoiceCapacity, requirePlanFeature } from "./subscriptions.js";
 import { requireBusinessAdmin, requirePermission } from "./tenant.js";
@@ -245,6 +246,170 @@ async function invoiceItems(tenantId, invoiceId, connection = pool) {
     taxRateBps: row.tax_rate_bps,
     lineTotalCents: Number(row.line_total_cents),
   }));
+}
+
+async function buildInvoicePdf(tenant, invoiceId) {
+  const [rows] = await pool.execute(
+    `SELECT i.*, t.invoice_logo, t.invoice_logo_mime_type, t.invoice_letterhead,
+            t.invoice_letterhead_mime_type, t.invoice_layout, t.invoice_signature,
+            t.invoice_signature_mime_type, t.invoice_stamp, t.invoice_stamp_mime_type,
+            c.name AS customer_name, c.company AS customer_company, c.email AS customer_email,
+            c.phone AS customer_phone, c.billing_address AS customer_address, c.kra_pin AS customer_kra_pin,
+            COALESCE((SELECT SUM(cn.amount_cents) FROM credit_notes cn
+              WHERE cn.tenant_id = i.tenant_id AND cn.invoice_id = i.id AND cn.status = 'issued'), 0) AS credited_cents
+     FROM invoices i
+     INNER JOIN tenants t ON t.id = i.tenant_id
+     LEFT JOIN customers c ON c.tenant_id = i.tenant_id AND c.id = i.customer_id
+     WHERE i.tenant_id = ? AND i.id = ? LIMIT 1`,
+    [tenant.id, invoiceId],
+  );
+  const row = rows[0];
+  if (!row) throw new HttpError(404, "INVOICE_NOT_FOUND", "Invoice not found.");
+  const [photos] = await pool.execute(
+    `SELECT file_name AS name, photo_data AS content
+     FROM invoice_photos WHERE tenant_id = ? AND invoice_id = ? ORDER BY created_at, id`,
+    [tenant.id, invoiceId],
+  );
+  let snapshot = row.issued_snapshot;
+  if (typeof snapshot === "string") snapshot = JSON.parse(snapshot);
+  const savedInvoice = snapshot?.invoice ?? {};
+  const savedBusiness = snapshot?.business ?? {};
+  const items = savedInvoice.items ?? await invoiceItems(tenant.id, invoiceId);
+  const invoice = {
+    business: {
+      ...(snapshot?.business ?? {
+        name: tenant.name,
+        email: tenant.email,
+        phone: tenant.phone,
+        address: tenant.address,
+      }),
+      logo: row.invoice_logo,
+      logoMimeType: row.invoice_logo_mime_type,
+      letterhead: row.invoice_letterhead,
+      letterheadMimeType: row.invoice_letterhead_mime_type,
+      signature: Object.hasOwn(savedBusiness, "signature") ? imageFromSnapshot(savedBusiness.signature) : row.invoice_signature,
+      signatureMimeType: Object.hasOwn(savedBusiness, "signature") ? savedBusiness.signature?.mimeType ?? null : row.invoice_signature_mime_type,
+      stamp: Object.hasOwn(savedBusiness, "stamp") ? imageFromSnapshot(savedBusiness.stamp) : row.invoice_stamp,
+      stampMimeType: Object.hasOwn(savedBusiness, "stamp") ? savedBusiness.stamp?.mimeType ?? null : row.invoice_stamp_mime_type,
+      invoiceLayout: savedBusiness.invoiceLayout ?? row.invoice_layout,
+    },
+    customer: snapshot?.customer ?? {
+      name: row.customer_name ?? row.recipient_name,
+      company: row.customer_company ?? row.recipient_company,
+      email: row.customer_email ?? row.recipient_email,
+      phone: row.customer_phone ?? row.recipient_phone,
+      billingAddress: row.customer_address ?? row.recipient_address,
+      kraPin: row.customer_kra_pin,
+    },
+    template: snapshot?.template ?? {
+      name: row.template_name_snapshot,
+      config: parseTemplateConfig(row.template_config_snapshot),
+    },
+    invoiceNumber: row.invoice_number,
+    status: row.status,
+    issueDate: savedInvoice.issueDate ?? row.issue_date,
+    dueDate: savedInvoice.dueDate ?? row.due_date,
+    currency: savedInvoice.currency ?? row.currency,
+    subtotalCents: Number(savedInvoice.subtotalCents ?? row.subtotal_cents),
+    discountCents: Number(savedInvoice.discountCents ?? row.discount_cents),
+    taxRateBps: Number(savedInvoice.taxRateBps ?? row.tax_rate_bps),
+    taxCents: Number(savedInvoice.taxCents ?? row.tax_cents),
+    totalCents: Number(savedInvoice.totalCents ?? row.total_cents),
+    amountPaidCents: Number(row.amount_paid_cents),
+    creditedCents: Number(row.credited_cents ?? 0),
+    notes: row.notes,
+    terms: row.terms,
+    items,
+    photos,
+  };
+  return { pdf: await createInvoicePdf(invoice), invoice };
+}
+
+async function buildQuotationPdf(tenantId, quotationId) {
+  const [rows] = await pool.execute(
+    `SELECT q.id, q.quotation_number, q.status, q.currency, q.issue_date, q.expiry_date,
+            q.subtotal_cents, q.discount_cents, q.tax_rate_bps, q.tax_cents, q.total_cents,
+            COALESCE(c.name, q.recipient_name, '') AS customer_name,
+            COALESCE(c.company, q.recipient_company, '') AS customer_company,
+            COALESCE(c.email, q.recipient_email, '') AS customer_email,
+            COALESCE(c.phone, q.recipient_phone, '') AS customer_phone,
+            COALESCE(c.billing_address, q.recipient_address, '') AS customer_address,
+            t.name AS business_name, t.email AS business_email, t.phone AS business_phone,
+            t.address AS business_address, t.invoice_logo, t.invoice_letterhead,
+            t.invoice_letterhead_mime_type, t.invoice_layout
+     FROM quotations q
+     INNER JOIN tenants t ON t.id = q.tenant_id
+     LEFT JOIN customers c ON c.tenant_id = q.tenant_id AND c.id = q.customer_id
+     WHERE q.tenant_id = ? AND q.id = ? LIMIT 1`,
+    [tenantId, quotationId],
+  );
+  const row = rows[0];
+  if (!row) throw new HttpError(404, "QUOTATION_NOT_FOUND", "Quotation not found.");
+  const [items] = await pool.execute(
+    `SELECT description, quantity, unit_price_cents AS unitPriceCents,
+            line_total_cents AS lineTotalCents
+     FROM quotation_items WHERE tenant_id = ? AND quotation_id = ? ORDER BY id`,
+    [tenantId, quotationId],
+  );
+  const quotation = {
+    business: {
+      name: row.business_name,
+      email: row.business_email,
+      phone: row.business_phone,
+      address: row.business_address,
+      logo: row.invoice_logo,
+      letterhead: row.invoice_letterhead,
+      letterheadMimeType: row.invoice_letterhead_mime_type,
+      invoiceLayout: row.invoice_layout,
+    },
+    customer: {
+      name: row.customer_name,
+      company: row.customer_company,
+      email: row.customer_email,
+      phone: row.customer_phone,
+      billingAddress: row.customer_address,
+    },
+    quotationNumber: row.quotation_number,
+    status: row.status,
+    currency: row.currency,
+    issueDate: row.issue_date,
+    expiryDate: row.expiry_date,
+    subtotalCents: Number(row.subtotal_cents),
+    discountCents: Number(row.discount_cents),
+    taxRateBps: Number(row.tax_rate_bps),
+    taxCents: Number(row.tax_cents),
+    totalCents: Number(row.total_cents),
+    items: items.map((item) => ({
+      description: item.description,
+      quantity: Number(item.quantity),
+      unitPriceCents: Number(item.unitPriceCents),
+      lineTotalCents: Number(item.lineTotalCents),
+    })),
+  };
+  return { pdf: await createQuotationPdf(quotation), quotation };
+}
+
+async function emailDocumentPdf(request, { recipientEmail, subject, text, filename, content }) {
+  if (!documentMailer.configured) {
+    throw new HttpError(503, "EMAIL_DELIVERY_NOT_CONFIGURED", "Email delivery is not configured. Set the SMTP environment variables and try again.");
+  }
+  const parsedEmail = z.string().trim().email().max(254).safeParse(recipientEmail);
+  if (!parsedEmail.success) {
+    throw new HttpError(400, "RECIPIENT_EMAIL_REQUIRED", "Add a valid recipient email address before sending this document.");
+  }
+  try {
+    await documentMailer.send({
+      to: parsedEmail.data,
+      subject,
+      text,
+      filename,
+      content,
+      businessEmail: request.tenant.email,
+    });
+  } catch (error) {
+    console.error("SMTP email delivery failed:", error?.code ?? error?.name ?? "unknown error");
+    throw new HttpError(502, "EMAIL_DELIVERY_FAILED", "The email could not be sent. Check the SMTP settings and try again.");
+  }
 }
 
 async function getNextInvoiceNumber(connection, tenantId, year, prefix) {
@@ -1019,82 +1184,44 @@ router.delete("/invoices/:id/photos/:photoId", requirePermission("invoices:write
 
 router.get("/invoices/:id/pdf", requirePermission("invoices:read"), async (request, response) => {
   const id = routeId(request.params.id);
+  const { pdf, invoice } = await buildInvoicePdf(request.tenant, id);
+  const filename = `${String(invoice.invoiceNumber).replace(/[^A-Za-z0-9._-]/g, "-")}.pdf`;
+  response.status(200).type("application/pdf").attachment(filename).send(pdf);
+});
+
+router.post("/invoices/:id/email", requirePermission("invoices:write"), async (request, response) => {
+  const id = routeId(request.params.id);
   const [rows] = await pool.execute(
-    `SELECT i.*, t.invoice_logo, t.invoice_logo_mime_type, t.invoice_letterhead,
-            t.invoice_letterhead_mime_type, t.invoice_layout, t.invoice_signature,
-            t.invoice_signature_mime_type, t.invoice_stamp, t.invoice_stamp_mime_type,
-            c.name AS customer_name, c.company AS customer_company, c.email AS customer_email,
-            c.phone AS customer_phone, c.billing_address AS customer_address, c.kra_pin AS customer_kra_pin,
-            COALESCE((SELECT SUM(cn.amount_cents) FROM credit_notes cn
-              WHERE cn.tenant_id = i.tenant_id AND cn.invoice_id = i.id AND cn.status = 'issued'), 0) AS credited_cents
-     FROM invoices i
-     INNER JOIN tenants t ON t.id = i.tenant_id
-     LEFT JOIN customers c ON c.tenant_id = i.tenant_id AND c.id = i.customer_id
-     WHERE i.tenant_id = ? AND i.id = ? LIMIT 1`,
+    `SELECT status, invoice_number, recipient_email, total_cents, currency, due_date
+     FROM invoices WHERE tenant_id = ? AND id = ? LIMIT 1`,
     [request.tenant.id, id],
   );
   const row = rows[0];
   if (!row) throw new HttpError(404, "INVOICE_NOT_FOUND", "Invoice not found.");
-  const [photos] = await pool.execute(
-    `SELECT file_name AS name, photo_data AS content
-     FROM invoice_photos WHERE tenant_id = ? AND invoice_id = ? ORDER BY created_at, id`,
-    [request.tenant.id, id],
-  );
-  let snapshot = row.issued_snapshot;
-  if (typeof snapshot === "string") snapshot = JSON.parse(snapshot);
-  const savedInvoice = snapshot?.invoice ?? {};
-  const savedBusiness = snapshot?.business ?? {};
-  const items = savedInvoice.items ?? await invoiceItems(request.tenant.id, id);
-  const invoice = {
-    business: {
-      ...(snapshot?.business ?? {
-      name: request.tenant.name,
-      email: request.tenant.email,
-      phone: request.tenant.phone,
-      address: request.tenant.address,
-      }),
-      logo: row.invoice_logo,
-      logoMimeType: row.invoice_logo_mime_type,
-      letterhead: row.invoice_letterhead,
-      letterheadMimeType: row.invoice_letterhead_mime_type,
-      signature: Object.hasOwn(savedBusiness, "signature") ? imageFromSnapshot(savedBusiness.signature) : row.invoice_signature,
-      signatureMimeType: Object.hasOwn(savedBusiness, "signature") ? savedBusiness.signature?.mimeType ?? null : row.invoice_signature_mime_type,
-      stamp: Object.hasOwn(savedBusiness, "stamp") ? imageFromSnapshot(savedBusiness.stamp) : row.invoice_stamp,
-      stampMimeType: Object.hasOwn(savedBusiness, "stamp") ? savedBusiness.stamp?.mimeType ?? null : row.invoice_stamp_mime_type,
-      invoiceLayout: savedBusiness.invoiceLayout ?? row.invoice_layout,
-    },
-    customer: snapshot?.customer ?? {
-      name: row.customer_name ?? row.recipient_name,
-      company: row.customer_company ?? row.recipient_company,
-      email: row.customer_email ?? row.recipient_email,
-      phone: row.customer_phone ?? row.recipient_phone,
-      billingAddress: row.customer_address ?? row.recipient_address,
-      kraPin: row.customer_kra_pin,
-    },
-    template: snapshot?.template ?? {
-      name: row.template_name_snapshot,
-      config: parseTemplateConfig(row.template_config_snapshot),
-    },
-    invoiceNumber: row.invoice_number,
-    status: row.status,
-    issueDate: savedInvoice.issueDate ?? row.issue_date,
-    dueDate: savedInvoice.dueDate ?? row.due_date,
-    currency: savedInvoice.currency ?? row.currency,
-    subtotalCents: Number(savedInvoice.subtotalCents ?? row.subtotal_cents),
-    discountCents: Number(savedInvoice.discountCents ?? row.discount_cents),
-    taxRateBps: Number(savedInvoice.taxRateBps ?? row.tax_rate_bps),
-    taxCents: Number(savedInvoice.taxCents ?? row.tax_cents),
-    totalCents: Number(savedInvoice.totalCents ?? row.total_cents),
-    amountPaidCents: Number(row.amount_paid_cents),
-    creditedCents: Number(row.credited_cents ?? 0),
-    notes: row.notes,
-    terms: row.terms,
-    items,
-    photos,
-  };
-  const pdf = await createInvoicePdf(invoice);
-  const filename = `${String(row.invoice_number).replace(/[^A-Za-z0-9._-]/g, "-")}.pdf`;
-  response.status(200).type("application/pdf").attachment(filename).send(pdf);
+  if (row.status !== "issued") throw new HttpError(409, "INVOICE_NOT_ISSUED", "Issue the invoice before sending it by email.");
+  const { pdf, invoice } = await buildInvoicePdf(request.tenant, id);
+  const recipientEmail = invoice.customer?.email || row.recipient_email;
+  const total = new Intl.NumberFormat("en-KE", {
+    style: "currency",
+    currency: row.currency,
+    currencyDisplay: "code",
+  }).format(Number(row.total_cents) / 100);
+  await emailDocumentPdf(request, {
+    recipientEmail,
+    subject: `Invoice ${row.invoice_number}`,
+    text: `Hello ${invoice.customer?.name || "there"},\n\nPlease find invoice ${row.invoice_number} attached.\nTotal: ${total}\nDue date: ${String(row.due_date).slice(0, 10)}\n\n${request.tenant.name}`,
+    filename: `${String(row.invoice_number).replace(/[^A-Za-z0-9._-]/g, "-")}.pdf`,
+    content: pdf,
+  });
+  await inTransaction((connection) => writeAudit(connection, {
+    tenantId: request.tenant.id,
+    userId: request.auth.userId,
+    action: "invoice.email_sent",
+    entityType: "invoice",
+    entityId: id,
+    details: { invoiceNumber: row.invoice_number },
+  }));
+  response.json({ data: { id, invoiceNumber: row.invoice_number, sent: true } });
 });
 
 router.post("/invoices/:id/delivery-note", requirePermission("invoices:write"), async (request, response) => {
@@ -1462,6 +1589,51 @@ router.post("/quotations", requirePermission("invoices:write"), requirePlanFeatu
     };
   });
   response.status(201).json({ data: quotation });
+});
+
+router.get("/quotations/:id/pdf", requirePermission("invoices:read"), async (request, response) => {
+  const id = routeId(request.params.id);
+  const { pdf, quotation } = await buildQuotationPdf(request.tenant.id, id);
+  const filename = `${String(quotation.quotationNumber).replace(/[^A-Za-z0-9._-]/g, "-")}.pdf`;
+  response.status(200).type("application/pdf").attachment(filename).send(pdf);
+});
+
+router.post("/quotations/:id/email", requirePermission("invoices:write"), requirePlanFeature("quotations"), async (request, response) => {
+  const id = routeId(request.params.id);
+  const { pdf, quotation } = await buildQuotationPdf(request.tenant.id, id);
+  if (!["draft", "sent"].includes(quotation.status)) {
+    throw new HttpError(409, "QUOTATION_NOT_SENDABLE", "Only draft or previously sent quotations can be emailed.");
+  }
+  if (String(quotation.expiryDate).slice(0, 10) < new Date().toISOString().slice(0, 10)) {
+    throw new HttpError(409, "QUOTATION_EXPIRED", "This quotation has expired and cannot be sent.");
+  }
+  const total = new Intl.NumberFormat("en-KE", {
+    style: "currency",
+    currency: quotation.currency,
+    currencyDisplay: "code",
+  }).format(quotation.totalCents / 100);
+  await emailDocumentPdf(request, {
+    recipientEmail: quotation.customer?.email,
+    subject: `Quotation ${quotation.quotationNumber}`,
+    text: `Hello ${quotation.customer?.name || "there"},\n\nPlease find quotation ${quotation.quotationNumber} attached.\nEstimated total: ${total}\nValid until: ${String(quotation.expiryDate).slice(0, 10)}\n\n${request.tenant.name}`,
+    filename: `${String(quotation.quotationNumber).replace(/[^A-Za-z0-9._-]/g, "-")}.pdf`,
+    content: pdf,
+  });
+  await inTransaction(async (connection) => {
+    await connection.execute(
+      "UPDATE quotations SET status = 'sent' WHERE tenant_id = ? AND id = ? AND status = 'draft'",
+      [request.tenant.id, id],
+    );
+    await writeAudit(connection, {
+      tenantId: request.tenant.id,
+      userId: request.auth.userId,
+      action: "quotation.email_sent",
+      entityType: "quotation",
+      entityId: id,
+      details: { quotationNumber: quotation.quotationNumber },
+    });
+  });
+  response.json({ data: { id, quotationNumber: quotation.quotationNumber, sent: true } });
 });
 
 router.post("/quotations/:id/convert", requirePermission("invoices:write"), requirePlanFeature("quotations"), async (request, response) => {

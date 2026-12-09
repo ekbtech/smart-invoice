@@ -1,4 +1,4 @@
-import { Copy, Download, Pencil, Printer, ReceiptText, Truck } from "lucide-react";
+import { Copy, Download, Mail, Pencil, Printer, ReceiptText, Truck } from "lucide-react";
 import type { AppSettings, Invoice, Payment } from "../types";
 import { formatDate, formatMoney, getInvoiceStatus } from "../utils";
 import Modal from "./Modal";
@@ -18,11 +18,12 @@ type Props = {
   onCreateDeliveryNote: () => void;
   onDownloadDeliveryNote: () => void;
   onDownloadInvoice: () => void;
+  onSendEmail: () => void;
   onDownloadReceipt: (payment: Payment) => void;
 };
 
 export default function InvoiceDetail({
-  invoice, settings, payments, serverMode, canWriteInvoices, onClose, onEditDraft, onDuplicate, onRecordPayment, onIssue, onVoid, onDownloadInvoice, onDownloadReceipt,
+  invoice, settings, payments, serverMode, canWriteInvoices, onClose, onEditDraft, onDuplicate, onRecordPayment, onIssue, onVoid, onDownloadInvoice, onSendEmail, onDownloadReceipt,
   onCreateDeliveryNote, onDownloadDeliveryNote,
 }: Props) {
   const status = getInvoiceStatus(invoice);
@@ -80,6 +81,7 @@ export default function InvoiceDetail({
         {serverMode && invoice.deliveryNoteId && <button className="button button-secondary" onClick={onDownloadDeliveryNote}><Download size={16} /> Download {invoice.deliveryNoteNumber ?? "delivery note"}</button>}
         <button className="button button-quiet" onClick={onClose}>Close</button>
         {serverMode && !invoice.isDraft && <button className="button button-secondary" onClick={onDownloadInvoice}><Printer size={16} /> Download PDF</button>}
+        {serverMode && canWriteInvoices && !invoice.isDraft && !invoice.isVoid && <button className="button button-secondary" disabled={!invoice.customerEmail} title={invoice.customerEmail ? "Send invoice by email" : "Add a recipient email before sending"} onClick={onSendEmail}><Mail size={16} /> Send by email</button>}
         {(!serverMode || invoice.isDraft) && !(serverMode && settings.letterheadUrl) && <button className="button button-primary" onClick={() => window.print()}><Printer size={16} /> Print / Save PDF</button>}
       </div>
     </Modal>

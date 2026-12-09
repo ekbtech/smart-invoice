@@ -79,7 +79,8 @@ The reset asks you to type the configured database name and securely prompts for
 - Delivery notes created after an invoice is issued, with delivered quantities, recipient and address, delivery date, notes, and printable signature fields.
 - Settings screens for branches and team access review/removal. Only the workspace Admin role can create non-admin user accounts within that business; platform-wide administration is separately allowlisted.
 - Recurring invoice schedules with weekly/monthly/quarterly/yearly dates, pause/resume, safe monthly date anchoring, and a MySQL-locking background worker that issues due invoices and records audit/notification entries.
-- Server-generated invoice PDFs and payment receipts, with tenant-scoped download routes; downloadable invoice, payment, outstanding-balance, and tax-summary CSV exports.
+- Server-generated invoice, quotation, payment receipt, and delivery-note PDFs, with tenant-scoped download routes; downloadable invoice, payment, outstanding-balance, and tax-summary CSV exports.
+- Issued invoices and quotations can be emailed with their generated PDF attached after SMTP is configured. Recipient emails are optional for saving documents but required when sending.
 - Subscription plan visibility, starter/professional/business/enterprise plan configuration, invoice and user caps, read-only access for expired/suspended subscriptions, and an environment-allowlisted platform administrator console for plans and subscription status.
 - Platform administrators configured in `PLATFORM_ADMIN_EMAILS` are exempt from workspace subscription status, feature, invoice, and user limits while signed in, without changing plan restrictions for other workspace members.
 - Appearance settings with five coordinated blue, emerald, violet, rose, and amber color themes; foreground font colors adapt to light or dark mode and are saved per browser.
@@ -90,7 +91,9 @@ The reset asks you to type the configured database name and securely prompts for
 
 ## Not yet production-complete
 
-Email delivery and verification, password recovery, M-Pesa and KRA eTIMS integrations are intentionally deferred. Subscription administration currently changes plan/status manually; no checkout or subscription payment provider is connected. Comprehensive database-backed integration/tenant-isolation testing remains unfinished. Recurring invoices are issued by the API worker but are not emailed.
+Email verification, password recovery, M-Pesa and KRA eTIMS integrations are intentionally deferred. Subscription administration currently changes plan/status manually; no checkout or subscription payment provider is connected. Comprehensive database-backed integration/tenant-isolation testing remains unfinished. Recurring invoices are issued by the API worker but are not emailed.
+
+To enable invoice and quotation emails, configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, and (when required by the provider) both `SMTP_USER` and `SMTP_PASSWORD` in the API environment. Optionally set `SMTP_FROM_EMAIL` and `SMTP_FROM_NAME`; otherwise, the business email is used as the sender address. Keep SMTP credentials out of source control and use the provider's recommended TLS settings.
 
 ## Windows desktop application
 
