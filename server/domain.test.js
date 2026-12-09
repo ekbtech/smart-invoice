@@ -53,14 +53,27 @@ test("discounts cannot exceed taxable line amounts", () => {
   ], 101, 1600), /discount cannot exceed/);
 });
 
-test("invoice input rejects excessive quantity precision and empty line items", () => {
+test("drafts can be saved before line items are complete, but issued invoices cannot", () => {
   const invoice = {
     customerId: "8a50a9bd-b2c8-4ed8-891f-4644ec94e703",
     dueDate: "2026-12-01",
     items: [{ description: "Item", quantity: 1.0001, unitPriceCents: 100 }],
   };
   assert.equal(createInvoiceSchema.safeParse(invoice).success, false);
-  assert.equal(createInvoiceSchema.safeParse({ ...invoice, items: [] }).success, false);
+  assert.equal(createInvoiceSchema.safeParse({ dueDate: invoice.dueDate, items: [] }).success, true);
+  assert.equal(createInvoiceSchema.safeParse({
+    ...invoice,
+    items: [{ description: "", quantity: 0, unitPriceCents: 0 }],
+  }).success, true);
+  assert.equal(createInvoiceSchema.safeParse({
+    ...invoice,
+    issueNow: true,
+    items: [{ description: "", quantity: 0, unitPriceCents: 0 }],
+  }).success, false);
+  assert.equal(createQuotationSchema.safeParse({
+    expiryDate: "2026-12-20",
+    items: [{ description: "", quantity: 0, unitPriceCents: 0 }],
+  }).success, false);
 });
 
 test("invoices and quotations accept no customer or an unregistered manual recipient", () => {
@@ -98,11 +111,18 @@ test("invoice design settings are validated and retained for the generated docum
       backgroundColor: "#fcf8f2",
       tableHeaderColor: "#1d5e3a",
       totalColor: "#168047",
+      pageSize: "letter",
+      orientation: "landscape",
+      margin: "narrow",
+      spacing: "compact",
+      tableLayout: "striped",
+      position: "center",
       shape: "corner",
       showLogo: false,
     },
   };
   assert.deepEqual(createInvoiceSchema.parse(invoice).templateConfig, invoice.templateConfig);
+  assert.equal(createInvoiceSchema.parse({ ...invoice, items: [{ description: "Item", quantity: 1, unitPriceCents: 100 }] }).items[0].unit, "unit");
   assert.equal(createInvoiceSchema.safeParse({
     ...invoice,
     templateConfig: { ...invoice.templateConfig, primaryColor: "javascript:alert(1)" },

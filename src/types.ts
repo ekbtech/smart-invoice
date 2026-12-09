@@ -24,8 +24,10 @@ export type Product = {
 
 export type InvoiceItem = {
   id: string;
+  productId?: string | null;
   description: string;
   quantity: number;
+  unit?: string;
   unitPriceCents: number;
   discountCents?: number;
   taxRateBps?: number;
@@ -61,6 +63,7 @@ export type Invoice = {
   creditedCents?: number;
   currency: string;
   notes: string;
+  terms?: string;
   templateId?: string | null;
   templateName?: string | null;
   templateConfig?: {
@@ -70,6 +73,12 @@ export type Invoice = {
     backgroundColor?: string;
     tableHeaderColor?: string;
     totalColor?: string;
+    pageSize?: "a4" | "letter" | "legal";
+    orientation?: "portrait" | "landscape";
+    margin?: "narrow" | "normal" | "wide";
+    spacing?: "compact" | "comfortable" | "spacious";
+    tableLayout?: "standard" | "striped" | "minimal";
+    position?: "left" | "center" | "right";
     shape?: "none" | "top-rule" | "corner";
     showLogo?: boolean;
   } | null;

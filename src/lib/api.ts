@@ -70,7 +70,7 @@ type ApiProduct = {
 };
 
 type ApiInvoiceItem = {
-  id: string; description: string; quantity: number; unitPriceCents: number; discountCents?: number;
+  id: string; productId?: string | null; description: string; quantity: number; unit?: string; unitPriceCents: number; discountCents?: number;
   taxRateBps?: number | null; lineTotalCents?: number;
 };
 
@@ -80,6 +80,7 @@ type ApiInvoice = {
   issueDate: string; dueDate: string; items: ApiInvoiceItem[]; subtotalCents: number; taxRateBps: number;
   taxCents: number; totalCents: number; amountPaidCents: number; discountCents: number; currency: string;
   creditedCents: number; notes: string; status: string;
+  terms?: string;
   templateId?: string | null; templateName?: string | null;
   templateConfig?: Invoice["templateConfig"];
   deliveryNoteId?: string | null; deliveryNoteNumber?: string | null;
@@ -179,8 +180,10 @@ export async function loadWorkspaceData(currentSettings: AppSettings): Promise<W
       dueDate: String(invoice.dueDate).slice(0, 10),
       items: (invoice.items ?? []).map((item) => ({
         id: item.id,
+        productId: item.productId ?? null,
         description: item.description,
         quantity: Number(item.quantity),
+        unit: item.unit ?? "unit",
         unitPriceCents: Number(item.unitPriceCents),
         discountCents: Number(item.discountCents ?? 0),
         taxRateBps: item.taxRateBps ?? undefined,
@@ -194,6 +197,7 @@ export async function loadWorkspaceData(currentSettings: AppSettings): Promise<W
       creditedCents: Number(invoice.creditedCents ?? 0),
       currency: invoice.currency,
       notes: invoice.notes ?? "",
+      terms: invoice.terms ?? "",
       templateId: invoice.templateId ?? null,
       templateName: invoice.templateName ?? null,
       templateConfig: invoice.templateConfig ?? null,

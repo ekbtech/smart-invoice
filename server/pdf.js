@@ -29,8 +29,15 @@ function safeColor(value, fallback) {
   return /^#[0-9a-f]{6}$/i.test(value ?? "") ? value : fallback;
 }
 
-function newDocument() {
-  const document = new PDFDocument({ size: "A4", margin: 48, info: { Creator: "Smart Invoice Pro" } });
+function newDocument(config = {}) {
+  const pageSizes = { a4: "A4", letter: "LETTER", legal: "LEGAL" };
+  const margins = { narrow: 32, normal: 48, wide: 64 };
+  const document = new PDFDocument({
+    size: pageSizes[config.pageSize] ?? "A4",
+    layout: config.orientation === "landscape" ? "landscape" : "portrait",
+    margin: margins[config.margin] ?? 48,
+    info: { Creator: "Smart Invoice Pro" },
+  });
   const chunks = [];
   document.on("data", (chunk) => chunks.push(chunk));
   const result = new Promise((resolve, reject) => {
@@ -56,9 +63,8 @@ async function applyLetterhead(pdf, business) {
     throw new TypeError("The stored letterhead has an unsupported format.");
   }
   for (const sourcePage of source.getPages()) {
-    const page = output.addPage([595.28, 841.89]);
-    const width = page.getWidth();
-    const height = page.getHeight();
+    const { width, height } = sourcePage.getSize();
+    const page = output.addPage([width, height]);
     if (backgroundPdf) page.drawPage(backgroundPdf, { x: 0, y: 0, width, height });
     else page.drawImage(backgroundImage, { x: 0, y: 0, width, height });
     page.drawPage(await output.embedPage(sourcePage), { x: 0, y: 0, width, height });
@@ -70,6 +76,9 @@ function addHeader(document, business, title, number, accent, layout = "classic"
   const safeAccent = safeColor(accent, "#315eea");
   const validLayouts = new Set(["classic", "centered", "compact", "modern"]);
   const selectedLayout = validLayouts.has(layout) ? layout : "classic";
+  const left = document.page.margins.left;
+  const right = document.page.width - document.page.margins.right;
+  const width = right - left;
   const contact = [business?.address, business?.email, business?.phone].filter(Boolean).map(text).join(" | ");
   const logo = showLogo && Buffer.isBuffer(business?.logo) ? business.logo : null;
   const drawLogo = (x, y, width, height) => {
@@ -77,54 +86,54 @@ function addHeader(document, business, title, number, accent, layout = "classic"
   };
 
   if (shape === "top-rule") {
-    document.save().fillColor(safeAccent).rect(48, 28, 500, 5).fill().restore();
+    document.save().fillColor(safeAccent).rect(left, 28, width, 5).fill().restore();
   } else if (shape === "corner") {
-    document.save().fillColor(safeAccent).moveTo(510, 28).lineTo(548, 28).lineTo(548, 66).closePath().fill().restore();
+    document.save().fillColor(safeAccent).moveTo(right - 38, 28).lineTo(right, 28).lineTo(right, 66).closePath().fill().restore();
   }
 
   if (selectedLayout === "centered") {
-    drawLogo(273, 38, 48, 48);
+    drawLogo(left + (width - 48) / 2, 38, 48, 48);
     document.fillColor(safeAccent).font("Helvetica-Bold").fontSize(21)
-      .text(text(business?.name || "Business"), 48, logo ? 94 : 52, { width: 500, align: "center" });
-    document.fillColor("#64748b").font("Helvetica").fontSize(9).text(contact, { width: 500, align: "center" });
+      .text(text(business?.name || "Business"), left, logo ? 94 : 52, { width, align: "center" });
+    document.fillColor("#64748b").font("Helvetica").fontSize(9).text(contact, left, document.y, { width, align: "center" });
     document.moveDown(0.7);
-    document.fillColor(safeAccent).font("Helvetica-Bold").fontSize(15).text(`${text(title)}  ${text(number)}`, { width: 500, align: "center" });
+    document.fillColor(safeAccent).font("Helvetica-Bold").fontSize(15).text(`${text(title)}  ${text(number)}`, left, document.y, { width, align: "center" });
     document.y += 14;
     return;
   }
 
   if (selectedLayout === "compact") {
-    drawLogo(498, 41, 48, 48);
+    drawLogo(right - 50, 41, 48, 48);
     document.fillColor(safeAccent).font("Helvetica-Bold").fontSize(17)
-      .text(text(title), 48, 47, { width: 165 });
+      .text(text(title), left, 47, { width: width * 0.34 });
     document.fillColor("#172033").font("Helvetica-Bold").fontSize(10)
-      .text(text(number), 48, 69, { width: 165 });
+      .text(text(number), left, 69, { width: width * 0.34 });
     document.fillColor(safeAccent).font("Helvetica-Bold").fontSize(13)
-      .text(text(business?.name || "Business"), 218, 45, { width: 265, align: "right" });
+      .text(text(business?.name || "Business"), left + width * 0.35, 45, { width: width * 0.65, align: "right" });
     document.fillColor("#64748b").font("Helvetica").fontSize(8)
-      .text(contact, 218, 65, { width: 265, align: "right" });
+      .text(contact, left + width * 0.35, 65, { width: width * 0.65, align: "right" });
     document.y = 112;
     return;
   }
 
   if (selectedLayout === "modern") {
-    document.save().fillColor(safeAccent).rect(48, 38, 500, 112).fill().restore();
-    drawLogo(64, 59, 58, 58);
-    const textX = logo ? 135 : 65;
-    const textWidth = logo ? 395 : 465;
+    document.save().fillColor(safeAccent).rect(left, 38, width, 112).fill().restore();
+    drawLogo(left + 16, 59, 58, 58);
+    const textX = logo ? left + 87 : left + 17;
+    const textWidth = logo ? width - 105 : width - 35;
     document.fillColor("#ffffff").font("Helvetica-Bold").fontSize(21)
       .text(text(business?.name || "Business"), textX, 55, { width: textWidth });
     document.fillColor("#eef2ff").font("Helvetica").fontSize(9)
       .text(contact, textX, document.y + 7, { width: textWidth });
     document.fillColor("#ffffff").font("Helvetica-Bold").fontSize(13)
-      .text(`${text(title)}  ${text(number)}`, 65, 119, { width: 465 });
+      .text(`${text(title)}  ${text(number)}`, left + 17, 119, { width: width - 35 });
     document.y = 170;
     return;
   }
 
-  drawLogo(48, 43, 55, 55);
-  const textX = logo ? 118 : 48;
-  const textWidth = logo ? 420 : 500;
+  drawLogo(left, 43, 55, 55);
+  const textX = logo ? left + 70 : left;
+  const textWidth = logo ? width - 70 : width;
   document.fillColor(safeAccent).font("Helvetica-Bold").fontSize(23)
     .text(text(business?.name || "Business"), textX, 45, { width: textWidth });
   document.fillColor("#64748b").font("Helvetica").fontSize(9)
@@ -136,53 +145,77 @@ function addHeader(document, business, title, number, accent, layout = "classic"
   document.moveDown(0.8);
 }
 
-function addInvoiceItems(document, items, currency, headerColor) {
-  const left = 48;
-  const columns = { description: 235, quantity: 55, unit: 105, total: 105 };
+function addInvoiceItems(document, items, currency, headerColor, config = {}, defaultTaxRateBps = 0) {
+  const left = document.page.margins.left;
+  const width = document.page.width - document.page.margins.left - document.page.margins.right;
+  const fractions = [0.30, 0.07, 0.09, 0.17, 0.14, 0.09, 0.14];
+  const columns = fractions.map((fraction) => width * fraction);
+  const spacing = config.spacing === "compact" ? 5 : config.spacing === "spacious" ? 13 : 9;
+  const minimal = config.tableLayout === "minimal";
+  const striped = config.tableLayout === "striped";
   const row = (item, header = false) => {
-    const color = header ? "#ffffff" : "#172033";
-    const background = header ? safeColor(headerColor, "#172033") : null;
-    const description = text(header ? "Description" : item.description);
-    const quantity = header ? "Qty" : text(item.quantity);
-    const unit = header ? "Unit price" : money(item.unitPriceCents, currency);
-    const total = header ? "Amount" : money(item.lineTotalCents, currency);
-    const height = header ? 25 : Math.max(26, document.heightOfString(description, { width: columns.description - 12 }) + 12);
-    if (background) document.save().fillColor(background).rect(left, document.y, 500, height).fill().restore();
-    const y = document.y + 7;
-    document.fillColor(color).font(header ? "Helvetica-Bold" : "Helvetica").fontSize(9)
-      .text(description, left + 6, y, { width: columns.description - 12, height: height - 8 })
-      .text(quantity, left + columns.description, y, { width: columns.quantity - 6, align: "right" })
-      .text(unit, left + columns.description + columns.quantity, y, { width: columns.unit - 8, align: "right" })
-      .text(total, left + columns.description + columns.quantity + columns.unit, y, { width: columns.total - 8, align: "right" });
+    const color = header && !minimal ? "#ffffff" : "#172033";
+    const background = header && !minimal
+      ? safeColor(headerColor, "#172033")
+      : striped && item.rowIndex % 2 === 1 ? "#f0f4f1" : null;
+    const values = header
+      ? ["Description", "Qty", "Unit", "Unit price", "Discount", "VAT", "Total"]
+      : [
+          text(item.description),
+          text(item.quantity),
+          text(item.unit ?? "unit"),
+          money(item.unitPriceCents, currency),
+          Number(item.discountCents) > 0 ? `-${money(item.discountCents, currency)}` : "-",
+          `${Number(item.taxRateBps ?? defaultTaxRateBps) / 100}%`,
+          money(item.lineTotalCents, currency),
+        ];
+    const descriptionHeight = header ? 0 : document.heightOfString(values[0], { width: columns[0] - 10 });
+    const height = header ? 25 : Math.max(26, descriptionHeight + spacing);
+    if (background) document.save().fillColor(background).rect(left, document.y, width, height).fill().restore();
+    const y = document.y + (header ? 7 : Math.max(4, (height - 10) / 2));
+    let x = left;
+    document.font(header ? "Helvetica-Bold" : "Helvetica").fontSize(8);
+    values.forEach((value, index) => {
+      const cellWidth = columns[index];
+      document.fillColor(color).text(value, x + 4, y, {
+        width: cellWidth - 8,
+        height: height - 5,
+        align: index === 0 || index === 2 ? "left" : "right",
+      });
+      x += cellWidth;
+    });
     document.y += height;
     if (!header) {
-      document.strokeColor("#e2e8f0").moveTo(left, document.y).lineTo(left + 500, document.y).stroke();
+      document.strokeColor("#e2e8f0").moveTo(left, document.y).lineTo(left + width, document.y).stroke();
     }
   };
   row({}, true);
-  for (const item of items) {
-    const descriptionHeight = document.heightOfString(text(item.description), { width: columns.description - 12 }) + 12;
-    if (document.y + Math.max(26, descriptionHeight) > 720) {
+  for (const [rowIndex, item] of items.entries()) {
+    const descriptionHeight = document.heightOfString(text(item.description), { width: columns[0] - 10 }) + spacing;
+    if (document.y + Math.max(26, descriptionHeight) > document.page.height - document.page.margins.bottom - 20) {
       document.addPage();
       row({}, true);
     }
-    row(item);
+    row({ ...item, rowIndex });
   }
 }
 
 function addTotals(document, invoice, totalColor) {
-  if (document.y > 690) document.addPage();
-  const labelX = 330;
-  const amountX = 425;
+  if (document.y > document.page.height - document.page.margins.bottom - 130) document.addPage();
+  const left = document.page.margins.left;
+  const width = document.page.width - document.page.margins.left - document.page.margins.right;
+  const labelX = left + width * 0.55;
+  const amountX = left + width * 0.73;
+  const amountWidth = width * 0.27;
   const line = (label, amount, bold = false, color = "#172033") => {
     document.font(bold ? "Helvetica-Bold" : "Helvetica").fontSize(10).fillColor(color)
-      .text(text(label), labelX, document.y + 5, { width: 92 })
-      .text(text(amount), amountX, document.y + 5, { width: 123, align: "right" });
+      .text(text(label), labelX, document.y + 5, { width: width * 0.18 })
+      .text(text(amount), amountX, document.y + 5, { width: amountWidth, align: "right" });
     document.y += 21;
   };
   line("Subtotal", money(invoice.subtotalCents, invoice.currency));
   if (Number(invoice.discountCents) > 0) line("Discount", `-${money(invoice.discountCents, invoice.currency)}`);
-  line(`Tax (${Number(invoice.taxRateBps) / 100}%)`, money(invoice.taxCents, invoice.currency));
+  line("VAT", money(invoice.taxCents, invoice.currency));
   line("Total", money(invoice.totalCents, invoice.currency), true, safeColor(totalColor, "#172033"));
   if (invoice.amountPaidCents !== undefined) {
     line("Paid", money(invoice.amountPaidCents, invoice.currency));
@@ -195,40 +228,47 @@ function addInvoiceAssets(document, business) {
   const signature = Buffer.isBuffer(business?.signature) ? business.signature : null;
   const stamp = Buffer.isBuffer(business?.stamp) ? business.stamp : null;
   if (!signature && !stamp) return;
-  if (document.y + 105 > 740) document.addPage();
+  const left = document.page.margins.left;
+  const right = document.page.width - document.page.margins.right;
+  if (document.y + 105 > document.page.height - document.page.margins.bottom) document.addPage();
   const top = document.y + 18;
   if (signature) {
-    document.image(signature, 48, top, { fit: [150, 48] });
-    document.font("Helvetica").fontSize(8).fillColor("#64748b").text("Authorized signature", 48, top + 52);
+    document.image(signature, left, top, { fit: [150, 48] });
+    document.font("Helvetica").fontSize(8).fillColor("#64748b").text("Authorized signature", left, top + 52);
   }
   if (stamp) {
-    document.image(stamp, 445, top, { fit: [75, 75] });
-    document.font("Helvetica").fontSize(8).fillColor("#64748b").text("Company stamp", 445, top + 78, { width: 75, align: "center" });
+    document.image(stamp, right - 75, top, { fit: [75, 75] });
+    document.font("Helvetica").fontSize(8).fillColor("#64748b").text("Company stamp", right - 75, top + 78, { width: 75, align: "center" });
   }
   document.y = top + 96;
 }
 
 function addInvoicePhotos(document, photos) {
   if (!Array.isArray(photos) || photos.length === 0) return;
+  const left = document.page.margins.left;
+  const width = document.page.width - document.page.margins.left - document.page.margins.right;
   document.moveDown(0.8);
-  if (document.y + 28 > 730) document.addPage();
+  if (document.y + 28 > document.page.height - document.page.margins.bottom) document.addPage();
   document.font("Helvetica-Bold").fontSize(10).fillColor("#172033").text("Additional photos");
   for (const photo of photos) {
     if (!Buffer.isBuffer(photo.content)) continue;
-    if (document.y + 220 > 730) document.addPage();
+    if (document.y + 220 > document.page.height - document.page.margins.bottom) document.addPage();
     const top = document.y + 8;
-    document.image(photo.content, 48, top, { fit: [500, 185], align: "center", valign: "center" });
+    document.image(photo.content, left, top, { fit: [width, 185], align: "center", valign: "center" });
     document.font("Helvetica").fontSize(8).fillColor("#64748b")
-      .text(text(photo.name), 48, top + 192, { width: 500 });
+      .text(text(photo.name), left, top + 192, { width });
     document.y = top + 210;
   }
 }
 
 export async function createInvoicePdf(invoice) {
-  const { document, result } = newDocument();
   const config = invoice.template?.config ?? {};
+  const { document, result } = newDocument(config);
   const accent = safeColor(config.primaryColor, "#315eea");
   const backgroundColor = safeColor(config.backgroundColor, "#ffffff");
+  const contentLeft = document.page.margins.left;
+  const contentWidth = document.page.width - document.page.margins.left - document.page.margins.right;
+  const contentAlign = config.position === "center" || config.position === "right" ? config.position : "left";
   if (backgroundColor !== "#ffffff") {
     const paintBackground = () => {
       document.save().fillColor(backgroundColor).rect(0, 0, document.page.width, document.page.height).fill().restore();
@@ -238,24 +278,24 @@ export async function createInvoicePdf(invoice) {
   }
   if (Buffer.isBuffer(invoice.business?.letterhead)) document.y = 150;
   else addHeader(document, invoice.business, invoice.status === "draft" ? "DRAFT INVOICE" : invoice.status === "void" ? "VOID INVOICE" : "INVOICE", invoice.invoiceNumber, accent, config.layout ?? invoice.business?.invoiceLayout, config.shape, config.showLogo !== false);
-  document.fillColor("#172033").font("Helvetica-Bold").fontSize(10).text("Bill to");
-  document.font("Helvetica").fontSize(10).text(text(invoice.customer?.name));
-  if (invoice.customer?.company) document.text(text(invoice.customer.company));
+  document.fillColor("#172033").font("Helvetica-Bold").fontSize(10).text("Bill to", contentLeft, document.y, { width: contentWidth, align: contentAlign });
+  document.font("Helvetica").fontSize(10).text(text(invoice.customer?.name), contentLeft, document.y, { width: contentWidth, align: contentAlign });
+  if (invoice.customer?.company) document.text(text(invoice.customer.company), contentLeft, document.y, { width: contentWidth, align: contentAlign });
   for (const value of [invoice.customer?.email, invoice.customer?.phone, invoice.customer?.billingAddress, invoice.customer?.kraPin && `KRA PIN: ${invoice.customer.kraPin}`]) {
-    if (value) document.fillColor("#64748b").fontSize(9).text(text(value));
+    if (value) document.fillColor("#64748b").fontSize(9).text(text(value), contentLeft, document.y, { width: contentWidth, align: contentAlign });
   }
   document.moveDown(0.6).fillColor("#172033").font("Helvetica-Bold").fontSize(9)
-    .text(`Issue date: ${date(invoice.issueDate)}    Due date: ${date(invoice.dueDate)}`);
+    .text(`Issue date: ${date(invoice.issueDate)}    Due date: ${date(invoice.dueDate)}`, contentLeft, document.y, { width: contentWidth, align: contentAlign });
   document.moveDown(1);
-  addInvoiceItems(document, invoice.items, invoice.currency, config.tableHeaderColor ?? "#172033");
+  addInvoiceItems(document, invoice.items, invoice.currency, config.tableHeaderColor ?? "#172033", config, invoice.taxRateBps);
   document.moveDown(0.6);
   addTotals(document, invoice, config.totalColor ?? "#172033");
   if (invoice.notes) document.moveDown(0.7).font("Helvetica-Bold").fontSize(9).fillColor("#172033").text("Notes");
-  if (invoice.notes) document.font("Helvetica").fontSize(9).text(text(invoice.notes), { width: 500 });
-  if (invoice.terms) document.moveDown(0.5).font("Helvetica").fontSize(8).fillColor("#64748b").text(text(invoice.terms), { width: 500 });
+  if (invoice.notes) document.font("Helvetica").fontSize(9).text(text(invoice.notes), contentLeft, document.y, { width: contentWidth, align: contentAlign });
+  if (invoice.terms) document.moveDown(0.5).font("Helvetica").fontSize(8).fillColor("#64748b").text(text(invoice.terms), contentLeft, document.y, { width: contentWidth, align: contentAlign });
   if (invoice.template?.config?.footerNote) {
     document.moveDown(1).font("Helvetica").fontSize(9).fillColor("#64748b")
-      .text(text(invoice.template.config.footerNote), { width: 500, align: "center" });
+      .text(text(invoice.template.config.footerNote), contentLeft, document.y, { width: contentWidth, align: "center" });
   }
   addInvoicePhotos(document, invoice.photos);
   addInvoiceAssets(document, invoice.business);

@@ -232,7 +232,7 @@ async function resolveDocumentRecipient(connection, request, input) {
 
 async function invoiceItems(tenantId, invoiceId, connection = pool) {
   const [rows] = await connection.execute(
-    `SELECT id, product_id, description, quantity, unit_price_cents, discount_cents, tax_rate_bps, line_total_cents
+    `SELECT id, product_id, description, quantity, unit_of_measure, unit_price_cents, discount_cents, tax_rate_bps, line_total_cents
      FROM invoice_items WHERE tenant_id = ? AND invoice_id = ? ORDER BY created_at, id`,
     [tenantId, invoiceId],
   );
@@ -241,6 +241,7 @@ async function invoiceItems(tenantId, invoiceId, connection = pool) {
     productId: row.product_id,
     description: row.description,
     quantity: Number(row.quantity),
+    unit: row.unit_of_measure,
     unitPriceCents: Number(row.unit_price_cents),
     discountCents: Number(row.discount_cents),
     taxRateBps: row.tax_rate_bps,
@@ -382,6 +383,7 @@ async function buildQuotationPdf(tenantId, quotationId) {
     items: items.map((item) => ({
       description: item.description,
       quantity: Number(item.quantity),
+      unit: item.unit_of_measure,
       unitPriceCents: Number(item.unitPriceCents),
       lineTotalCents: Number(item.lineTotalCents),
     })),
@@ -698,6 +700,12 @@ function normalizeTemplateConfig(input) {
     backgroundColor: input.backgroundColor ?? "#ffffff",
     tableHeaderColor: input.tableHeaderColor ?? primaryColor,
     totalColor: input.totalColor ?? primaryColor,
+    pageSize: input.pageSize ?? "a4",
+    orientation: input.orientation ?? "portrait",
+    margin: input.margin ?? "normal",
+    spacing: input.spacing ?? "comfortable",
+    tableLayout: input.tableLayout ?? "standard",
+    position: input.position ?? "left",
     shape: input.shape ?? "none",
     showLogo: input.showLogo ?? true,
   };
@@ -1012,7 +1020,7 @@ router.get("/invoices", requirePermission("invoices:read"), async (request, resp
   );
   const [itemRows] = rows.length
     ? await pool.execute(
-      `SELECT id, invoice_id, product_id, description, quantity, unit_price_cents,
+      `SELECT id, invoice_id, product_id, description, quantity, unit_of_measure, unit_price_cents,
               discount_cents, tax_rate_bps, line_total_cents
        FROM invoice_items WHERE tenant_id = ? AND invoice_id IN (${rows.map(() => "?").join(",")})
        ORDER BY created_at, id`,
@@ -1027,6 +1035,7 @@ router.get("/invoices", requirePermission("invoices:read"), async (request, resp
       productId: item.product_id,
       description: item.description,
       quantity: Number(item.quantity),
+      unit: item.unit_of_measure,
       unitPriceCents: Number(item.unit_price_cents),
       discountCents: Number(item.discount_cents),
       taxRateBps: item.tax_rate_bps,
@@ -2246,10 +2255,10 @@ router.post("/invoices", requirePermission("invoices:write"), async (request, re
         const source = input.items[index];
         await connection.execute(
           `INSERT INTO invoice_items
-           (id, tenant_id, invoice_id, product_id, description, quantity, unit_price_cents, discount_cents, tax_rate_bps, line_total_cents)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (id, tenant_id, invoice_id, product_id, description, quantity, unit_of_measure, unit_price_cents, discount_cents, tax_rate_bps, line_total_cents)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [randomUUID(), request.tenant.id, id, source.productId ?? null, item.description, item.quantity,
-            item.unitPriceCents, item.lineDiscountCents, item.taxRateBps, item.lineTotalCents],
+            source.unit, item.unitPriceCents, item.lineDiscountCents, item.taxRateBps, item.lineTotalCents],
         );
       }
       await writeAudit(connection, {
@@ -2327,10 +2336,10 @@ router.patch("/invoices/:id", requirePermission("invoices:write"), async (reques
       const source = input.items[index];
       await connection.execute(
         `INSERT INTO invoice_items
-         (id, tenant_id, invoice_id, product_id, description, quantity, unit_price_cents, discount_cents, tax_rate_bps, line_total_cents)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, tenant_id, invoice_id, product_id, description, quantity, unit_of_measure, unit_price_cents, discount_cents, tax_rate_bps, line_total_cents)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [randomUUID(), request.tenant.id, id, source.productId ?? null, item.description, item.quantity,
-          item.unitPriceCents, item.lineDiscountCents, item.taxRateBps, item.lineTotalCents],
+          source.unit, item.unitPriceCents, item.lineDiscountCents, item.taxRateBps, item.lineTotalCents],
       );
     }
     await writeAudit(connection, {

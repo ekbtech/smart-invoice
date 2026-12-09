@@ -72,6 +72,18 @@ const invoiceItemSchema = z.object({
   productId: z.string().uuid().nullable().optional(),
   description: z.string().trim().min(1).max(500),
   quantity: z.number().finite().positive().max(1_000_000).refine((quantity) => Number.isInteger(quantity * 1000), "Quantity supports up to 3 decimal places."),
+  unit: z.string().trim().min(1).max(40).optional().default("unit"),
+  unitPriceCents: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  discountCents: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional().default(0),
+  taxRateBps: z.number().int().min(0).max(10000).optional(),
+});
+
+const invoiceDraftItemSchema = z.object({
+  productId: z.string().uuid().nullable().optional(),
+  description: z.string().trim().max(500).optional().default(""),
+  quantity: z.number().finite().min(0).max(1_000_000)
+    .refine((quantity) => Number.isInteger(quantity * 1000), "Quantity supports up to 3 decimal places."),
+  unit: z.string().trim().max(40).optional().default("unit"),
   unitPriceCents: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   discountCents: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional().default(0),
   taxRateBps: z.number().int().min(0).max(10000).optional(),
@@ -84,11 +96,17 @@ export const invoiceDesignConfigSchema = z.object({
   backgroundColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   tableHeaderColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   totalColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  pageSize: z.enum(["a4", "letter", "legal"]).optional(),
+  orientation: z.enum(["portrait", "landscape"]).optional(),
+  margin: z.enum(["narrow", "normal", "wide"]).optional(),
+  spacing: z.enum(["compact", "comfortable", "spacious"]).optional(),
+  tableLayout: z.enum(["standard", "striped", "minimal"]).optional(),
+  position: z.enum(["left", "center", "right"]).optional(),
   shape: z.enum(["none", "top-rule", "corner"]).optional(),
   showLogo: z.boolean().optional(),
 });
 
-export const createInvoiceSchema = z.object({
+const createInvoiceBaseSchema = z.object({
   customerId: z.string().uuid().nullable().optional().default(null),
   recipientName: z.string().trim().max(160).optional().default(""),
   recipientCompany: z.string().trim().max(160).optional().default(""),
@@ -105,13 +123,34 @@ export const createInvoiceSchema = z.object({
   discountCents: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional().default(0),
   notes: z.string().max(5000).optional().default(""),
   terms: z.string().max(5000).optional().default(""),
-  items: z.array(invoiceItemSchema).min(1).max(100),
+  items: z.array(z.union([invoiceItemSchema, invoiceDraftItemSchema])).max(100).default([]),
   issueNow: z.boolean().optional().default(false),
 });
 
-export const createQuotationSchema = createInvoiceSchema.extend({
+export const createInvoiceSchema = createInvoiceBaseSchema.superRefine((input, context) => {
+  if (!input.issueNow) return;
+  if (input.items.length === 0) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["items"], message: "An issued invoice must include at least one valid item." });
+  }
+  input.items.forEach((item, index) => {
+    if (!invoiceItemSchema.safeParse(item).success) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["items", index], message: "Issued invoices require complete, valid line items." });
+    }
+  });
+});
+
+export const createQuotationSchema = createInvoiceBaseSchema.extend({
   expiryDate: z.string().date(),
-}).omit({ dueDate: true, issueNow: true });
+}).omit({ dueDate: true, issueNow: true }).superRefine((input, context) => {
+  if (input.items.length === 0) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["items"], message: "A quotation must include at least one valid item." });
+  }
+  input.items.forEach((item, index) => {
+    if (!invoiceItemSchema.safeParse(item).success) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["items", index], message: "Quotations require complete, valid line items." });
+    }
+  });
+});
 
 export const paymentSchema = z.object({
   invoiceId: z.string().uuid(),

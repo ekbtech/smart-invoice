@@ -47,6 +47,30 @@ test("invoice PDF generates with an empty walk-in recipient", async () => {
   assert.equal(document.getPageCount(), 1);
 });
 
+test("invoice PDF honors selected page size and landscape orientation", async () => {
+  const pdf = await createInvoicePdf({
+    business: { name: "Example Business" },
+    customer: {},
+    invoiceNumber: "INV-2026-00004",
+    status: "issued",
+    issueDate: "2026-11-16",
+    dueDate: "2026-11-30",
+    currency: "KES",
+    subtotalCents: 5000,
+    discountCents: 0,
+    taxRateBps: 0,
+    taxCents: 0,
+    totalCents: 5000,
+    items: [{ description: "Consulting service", quantity: 1, unit: "hour", unitPriceCents: 5000, lineTotalCents: 5000 }],
+    template: { config: { pageSize: "letter", orientation: "landscape", margin: "wide", tableLayout: "minimal" } },
+  });
+  const document = await PDFDocument.load(pdf);
+  const { width, height } = document.getPage(0).getSize();
+  assert.ok(width > height);
+  assert.equal(width, 792);
+  assert.equal(height, 612);
+});
+
 test("quotation PDF generates with no customer details", async () => {
   const pdf = await createQuotationPdf({
     business: { name: "Example Business" },

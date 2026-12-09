@@ -229,7 +229,7 @@ function App() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("All");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [expandedMenu, setExpandedMenu] = useState<View | null>(null);
+  const [expandedMenus, setExpandedMenus] = useState<Set<View>>(() => new Set<View>(["Invoices"]));
   const [toast, setToast] = useState("");
   const [notificationsOpen, setNotificationsOpen] = useState(false);
 
@@ -450,7 +450,10 @@ function App() {
     const submenuOwner = navigation.find((item) =>
       item.label !== next && submenuNavigation[item.label]?.some((child) => child.view === next && child.view !== item.label),
     )?.label;
-    if (!preserveSubmenu) setExpandedMenu(submenuOwner ?? (submenuNavigation[next] ? next : null));
+    const menuToExpand = submenuOwner ?? (submenuNavigation[next] ? next : null);
+    if (!preserveSubmenu && menuToExpand) {
+      setExpandedMenus((current) => new Set(current).add(menuToExpand));
+    }
     if (next !== view) showInvoiceLoading(`Opening ${next.toLowerCase()}…`);
     setView(next);
     setSearch("");
@@ -497,7 +500,7 @@ function App() {
     setMode("auth");
   }
 
-  async function saveInvoice(invoice: Invoice, newPhotos: File[] = [], removedPhotoIds: string[] = []) {
+  async function saveInvoice(invoice: Invoice, newPhotos: File[] = [], removedPhotoIds: string[] = [], options: { keepOpen?: boolean } = {}) {
     const editing = isEditingInvoice && invoiceDialogSource?.id === invoice.id;
     if (mode === "server") {
       showInvoiceLoading(invoice.isDraft ? "Saving your draft…" : editing ? "Updating your invoice…" : "Generating your invoice…", null);
@@ -523,11 +526,13 @@ function App() {
             templateId: invoice.templateId ?? null,
             templateConfig: invoice.templateConfig ?? null,
             notes: invoice.notes,
+            terms: invoice.terms ?? "",
             issueNow: !invoice.isDraft && !issueAfterPhotos,
             items: invoice.items.map((item) => ({
-              productId: products.find((product) => product.name === item.description)?.id ?? null,
+              productId: item.productId ?? null,
               description: item.description,
               quantity: item.quantity,
+              unit: item.unit ?? "unit",
               unitPriceCents: item.unitPriceCents,
               discountCents: item.discountCents ?? 0,
               taxRateBps: item.taxRateBps,
@@ -545,6 +550,12 @@ function App() {
           persistedInvoice.status = "issued";
         }
         await refreshServerWorkspace();
+        if (options.keepOpen) {
+          setInvoiceDialogSource({ ...invoice, id: saved.id, number: saved.invoiceNumber, isDraft: true });
+          setIsEditingInvoice(true);
+          showToast(editing ? "Draft changes saved." : "Draft saved. Continue editing or preview the design.");
+          return;
+        }
         if (view === "Create Invoice") setView("Invoices");
         if (invoice.isDraft) {
           setDialog(null);
@@ -591,6 +602,12 @@ function App() {
     setInvoices((current) => editing
       ? current.map((entry) => entry.id === invoice.id ? savedInvoice : entry)
       : [savedInvoice, ...current]);
+    if (options.keepOpen) {
+      setInvoiceDialogSource(savedInvoice);
+      setIsEditingInvoice(true);
+      showToast(editing ? "Draft changes saved." : "Draft saved. Continue editing or preview the design.");
+      return;
+    }
     if (view === "Create Invoice") setView("Invoices");
     if (!savedInvoice.isDraft) setSelectedInvoiceId(savedInvoice.id);
     setDialog(savedInvoice.isDraft ? null : "detail");
@@ -976,7 +993,8 @@ function App() {
   function openCreateInvoice() {
     setInvoiceDialogSource(null);
     setIsEditingInvoice(false);
-    navigate("Create Invoice");
+    showInvoiceLoading("Opening invoice designer…");
+    setDialog("invoice");
   }
 
   function searchWorkspace(event: KeyboardEvent<HTMLInputElement>) {
@@ -993,6 +1011,11 @@ function App() {
     }
     setSidebarOpen(false);
   }
+
+  const activeSubmenuOwner = navigation.find((item) =>
+    submenuNavigation[item.label]?.some((child) => child.view === view) || item.label === view && submenuNavigation[item.label],
+  );
+  const activeSubmenu = activeSubmenuOwner ? submenuNavigation[activeSubmenuOwner.label] : undefined;
 
   return (
     mode === "checking" || workspaceLoading
@@ -1021,7 +1044,7 @@ function App() {
             .filter((item) => item.label !== "Security & Audit Logs" || ["owner", "admin", "finance_manager", "accountant", "auditor"].includes(userRole))
             .map((item) => {
               const children = submenuNavigation[item.label];
-              const expanded = expandedMenu === item.label;
+              const expanded = expandedMenus.has(item.label);
               const submenuId = `nav-submenu-${item.label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
               return <div className="nav-group" key={item.label}>
                 <NavButton item={{ ...item, displayLabel: ({
@@ -1032,9 +1055,14 @@ function App() {
                   "Smart tools": "AI Smart Tools",
                   "Subscription plan": "Subscription Plan",
                   Settings: "System Settings",
-                } as Partial<Record<View, string>>)[item.label] }} active={view === item.label || Boolean(children?.some((child) => child.view === view)) || (item.label === "Invoices" && ["Proformas", "Quotations", "Recurring", "Adjustments"].includes(view)) || (item.label === "Invoice Designer" && dialog === "invoice")} hasChildren={Boolean(children)} submenuId={submenuId} expanded={expanded} onClick={() => {
+                } as Partial<Record<View, string>>)[item.label] }} active={expanded || view === item.label || Boolean(children?.some((child) => child.view === view)) || (item.label === "Invoices" && ["Proformas", "Quotations", "Recurring", "Adjustments"].includes(view)) || (item.label === "Invoice Designer" && dialog === "invoice")} hasChildren={Boolean(children)} submenuId={submenuId} expanded={expanded} onClick={() => {
                   if (children) {
-                    setExpandedMenu(expanded ? null : item.label);
+                    setExpandedMenus((current) => {
+                      const next = new Set(current);
+                      if (expanded) next.delete(item.label);
+                      else next.add(item.label);
+                      return next;
+                    });
                     if (view !== item.label) navigate(item.label, true);
                   } else if (item.label === "Invoice Designer") openCreateInvoice();
                   else navigate(item.label);
@@ -1085,6 +1113,28 @@ function App() {
             {isPlatformAdmin && <button className={`top-navigation-link ${view === "Platform admin" ? "top-navigation-link-active" : ""}`} onClick={() => navigate("Platform admin")}>Platform admin</button>}
           </div>
         </nav>
+        {activeSubmenu && activeSubmenuOwner && <nav className="top-subnavigation" aria-label={`${activeSubmenuOwner.label} sections`}>
+          <div className="top-subnavigation-links">
+            {activeSubmenu.map((child) => {
+              const active = view === child.view
+                || child.view === "All Invoices" && view === "Invoices"
+                || dialog === "invoice" && child.view === "Create Invoice"
+                || dialog === "customer" && !customerToEdit && child.view === "Add Customer"
+                || dialog === "product" && !productToEdit && child.view === "Add Product"
+                || dialog === "service" && child.view === "Add Service"
+                || dialog === "payment" && child.view === "Record Payment";
+              return <button
+                key={child.label}
+                type="button"
+                className={`top-subnavigation-link${active ? " top-subnavigation-link-active" : ""}`}
+                aria-current={active ? "page" : undefined}
+                onClick={() => openQuickForm(child.view)}
+              >
+                {child.label}
+              </button>;
+            })}
+          </div>
+        </nav>}
 
         <div className="content-area">
           {view === "Dashboard" && <Dashboard
@@ -1094,7 +1144,6 @@ function App() {
             onViewInvoices={() => navigate("Invoices")} onOpenInvoice={openInvoice} onViewPayments={() => navigate("Payments")}
           />}
           {view === "Create Invoice" && <InvoiceDialog
-            key={`${invoiceDialogSource?.id ?? "new"}-${isEditingInvoice}`}
             customers={customers}
             products={products}
             settings={settings}
@@ -1104,7 +1153,9 @@ function App() {
             isEditing={isEditingInvoice}
             invoiceNumber={isEditingInvoice && invoiceDialogSource ? invoiceDialogSource.number : mode === "server" ? "Assigned when saved" : getInvoiceNumber(invoices)}
             serverMode={mode === "server"}
-            page
+            canManageAssets={mode !== "server" || userRole === "owner" || userRole === "admin"}
+            onSettingsChange={setSettings}
+            onDownloadPdf={downloadInvoicePdf}
             onClose={() => navigate("Invoices")}
             onManageBranding={() => navigate("Settings")}
             onSave={saveInvoice}
@@ -1130,16 +1181,15 @@ function App() {
             onNew={() => openQuickForm("Add Customer")}
             onEdit={(customer) => {
               setCustomerToEdit(customer);
-              setExpandedMenu("Customers");
-              navigate("Edit Customer", true);
+              setExpandedMenus((current) => new Set(current).add("Customers"));
+              setDialog("customer");
             }}
             onArchive={(customer) => void archiveCustomer(customer)}
           />}
-          {view === "Add Customer" && <RecordDialog key="customer-page" kind="customer" page onClose={() => navigate("Customers")} onSave={(customer) => void saveCustomer(customer, true)} />}
+          {view === "Add Customer" && <RecordDialog key="customer-page" kind="customer" onClose={() => navigate("Customers")} onSave={(customer) => void saveCustomer(customer, true)} />}
           {view === "Edit Customer" && customerToEdit && <RecordDialog
             key={`customer-edit-${customerToEdit.id}`}
             kind="customer"
-            page
             initialCustomer={customerToEdit}
             onClose={() => { setCustomerToEdit(null); navigate("Customers"); }}
             onSave={(customer) => void saveCustomer(customer, true)}
@@ -1156,7 +1206,7 @@ function App() {
             onEdit={(product) => { setProductToEdit(product); setDialog("product"); }}
             onArchive={(product) => void archiveProduct(product)}
           />}
-          {view === "Add Product" && <RecordDialog key="product-page" kind="product" page onClose={() => navigate("Products")} onSave={(product) => void saveProduct(product, true)} />}
+          {view === "Add Product" && <RecordDialog key="product-page" kind="product" onClose={() => navigate("Products")} onSave={(product) => void saveProduct(product, true)} />}
           {view === "Services" && <ProductsPage
             products={filteredServices}
             totalCount={products.filter((product) => product.kind === "service").length}
@@ -1167,14 +1217,14 @@ function App() {
             onEdit={(product) => { setProductToEdit(product); setDialog("product"); }}
             onArchive={(product) => void archiveProduct(product)}
           />}
-          {view === "Add Service" && <RecordDialog key="service-page" kind="service" page onClose={() => navigate("Services")} onSave={(product) => void saveProduct(product, true)} />}
+          {view === "Add Service" && <RecordDialog key="service-page" kind="service" onClose={() => navigate("Services")} onSave={(product) => void saveProduct(product, true)} />}
           {view === "Categories" && <CatalogCategoriesPage products={products} onAdd={() => openQuickForm("Add Product")} />}
           {view === "Units of Measure" && <UnitsOfMeasurePage products={products} onAdd={() => openQuickForm("Add Product")} />}
           {(view === "Payments" || view === "All Payments") && <PaymentsPage payments={filteredPayments} totalCount={payments.length} currency={settings.currency} search={search} onNew={() => openQuickForm("Record Payment")} onOpenInvoice={(payment) => {
             const invoice = invoices.find((entry) => entry.id === payment.invoiceId);
             if (invoice) openInvoice(invoice);
           }} title={view === "All Payments" ? "All payments" : "Payment history"} />}
-          {view === "Record Payment" && <PaymentDialog key="payment-page" invoices={invoices} currency={settings.currency} page onClose={() => navigate("Payments")} onSave={(payment) => void savePayment(payment, true)} />}
+          {view === "Record Payment" && <PaymentDialog key="payment-page" invoices={invoices} currency={settings.currency} onClose={() => navigate("Payments")} onSave={(payment) => void savePayment(payment, true)} />}
           {view === "Outstanding Payments" && <OutstandingPaymentsPage invoices={filteredInvoices} currency={settings.currency} onOpen={openInvoice} />}
           {view === "Payment Methods" && <PaymentMethodsPage />}
           {view === "Expenses" && mode === "server" && <ExpensesPage currency={settings.currency} canWrite={["owner", "admin", "finance_manager", "accountant"].includes(userRole)} />}
@@ -1210,8 +1260,8 @@ function App() {
         </div>
       </main>
 
-      {dialog === "invoice" && <InvoiceDialog key={`${invoiceDialogSource?.id ?? "new"}-${isEditingInvoice}`} customers={customers} products={products} settings={settings} initialInvoice={invoiceDialogSource} isEditing={isEditingInvoice} currency={settings.currency} taxRateBps={settings.taxRateBps} invoiceNumber={isEditingInvoice && invoiceDialogSource ? invoiceDialogSource.number : mode === "server" ? "Assigned when saved" : getInvoiceNumber(invoices)} serverMode={mode === "server"} onClose={() => { setDialog(null); setInvoiceDialogSource(null); setIsEditingInvoice(false); }} onManageBranding={() => { setDialog(null); setInvoiceDialogSource(null); setIsEditingInvoice(false); navigate("Settings"); }} onSave={saveInvoice} />}
-      {dialog === "customer" && <RecordDialog kind="customer" onClose={() => { setDialog(null); setCustomerToEdit(null); }} onSave={saveCustomer} />}
+      {dialog === "invoice" && <InvoiceDialog key={`${invoiceDialogSource?.id ?? "new"}-${isEditingInvoice}`} customers={customers} products={products} settings={settings} initialInvoice={invoiceDialogSource} isEditing={isEditingInvoice} currency={settings.currency} taxRateBps={settings.taxRateBps} invoiceNumber={isEditingInvoice && invoiceDialogSource ? invoiceDialogSource.number : mode === "server" ? "Assigned when saved" : getInvoiceNumber(invoices)} serverMode={mode === "server"} canManageAssets={mode !== "server" || userRole === "owner" || userRole === "admin"} onSettingsChange={setSettings} onClose={() => { setDialog(null); setInvoiceDialogSource(null); setIsEditingInvoice(false); }} onManageBranding={() => { setDialog(null); setInvoiceDialogSource(null); setIsEditingInvoice(false); navigate("Settings"); }} onSave={saveInvoice} />}
+      {dialog === "customer" && <RecordDialog key={customerToEdit?.id ?? "new-customer"} kind="customer" initialCustomer={customerToEdit ?? undefined} onClose={() => { setDialog(null); setCustomerToEdit(null); }} onSave={saveCustomer} />}
       {(dialog === "product" || dialog === "service") && <RecordDialog
         key={productToEdit?.id ?? `new-${dialog}`}
         kind={productToEdit?.kind === "service" || dialog === "service" ? "service" : "product"}
