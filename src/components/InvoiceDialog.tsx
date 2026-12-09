@@ -71,7 +71,13 @@ function blankItem(): InvoiceItem {
 export default function InvoiceDialog({
   customers, products, settings, currency, taxRateBps, invoiceNumber, serverMode, initialInvoice, isEditing = false, page = false, onClose, onManageBranding, onSave,
 }: Props) {
-  const [customerId, setCustomerId] = useState(initialInvoice?.customerId ?? customers[0]?.id ?? "");
+  const [customerId, setCustomerId] = useState(initialInvoice?.customerId ?? "");
+  const [recipientName, setRecipientName] = useState(initialInvoice?.customerName ?? "");
+  const [recipientCompany, setRecipientCompany] = useState(initialInvoice?.customerCompany ?? "");
+  const [recipientEmail, setRecipientEmail] = useState(initialInvoice?.customerEmail ?? "");
+  const [recipientPhone, setRecipientPhone] = useState(initialInvoice?.customerPhone ?? "");
+  const [recipientAddress, setRecipientAddress] = useState(initialInvoice?.customerAddress ?? "");
+  const [saveCustomerToList, setSaveCustomerToList] = useState(false);
   const [issueDate, setIssueDate] = useState(() => isEditing && initialInvoice ? initialInvoice.issueDate : new Date().toISOString().slice(0, 10));
   const [dueDate, setDueDate] = useState(() => {
     if (isEditing && initialInvoice) return initialInvoice.dueDate;
@@ -101,6 +107,19 @@ export default function InvoiceDialog({
   const photoPreviewUrls = useRef(new Set<string>());
 
   const customer = customers.find((entry) => entry.id === customerId);
+  const recipient = customer ? {
+    name: customer.name,
+    company: customer.company,
+    email: customer.email,
+    phone: customer.phone,
+    address: customer.address,
+  } : {
+    name: recipientName,
+    company: recipientCompany,
+    email: recipientEmail,
+    phone: recipientPhone,
+    address: recipientAddress,
+  };
   const selectedTemplate = templates.find((template) => template.id === templateId);
   const accent = designConfig.primaryColor ?? "#315eea";
   const footerNote = designConfig.footerNote ?? "";
@@ -223,8 +242,12 @@ export default function InvoiceDialog({
   }
 
   function save(isDraft: boolean) {
-    if (!customer) {
-      setError("Choose a customer before saving this invoice.");
+    if (saveCustomerToList && !customer && !recipientName.trim()) {
+      setError("Enter a recipient name before saving these details to the Customer List.");
+      return;
+    }
+    if (!customer && recipientEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail)) {
+      setError("Enter a valid recipient email address.");
       return;
     }
     if (hasInvalidItem) {
@@ -238,9 +261,13 @@ export default function InvoiceDialog({
     onSave({
       id: isEditing && initialInvoice ? initialInvoice.id : makeId("invoice"),
       number: isEditing && initialInvoice ? initialInvoice.number : invoiceNumber,
-      customerId: customer.id,
-      customerName: customer.name,
-      customerEmail: customer.email,
+      customerId: customer?.id ?? null,
+      customerName: recipient.name,
+      customerEmail: recipient.email,
+      customerCompany: recipient.company,
+      customerPhone: recipient.phone,
+      customerAddress: recipient.address,
+      saveCustomerToList: saveCustomerToList && !customer,
       issueDate,
       dueDate,
       items,
@@ -414,9 +441,9 @@ export default function InvoiceDialog({
             <div className="designer-form-section">
               <h3>Customer & dates</h3>
               <div className="designer-fields">
-                <label className="field designer-customer-field"><span>Bill to</span>
-                  <select value={customerId} onChange={(event) => setCustomerId(event.target.value)} required>
-                    {customers.length === 0 && <option value="">Add a customer first</option>}
+                <label className="field designer-customer-field"><span>Select existing customer (optional)</span>
+                  <select value={customerId} onChange={(event) => setCustomerId(event.target.value)}>
+                    <option value="">No customer selected</option>
                     {customers.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}{entry.company ? ` · ${entry.company}` : ""}</option>)}
                   </select>
                 </label>
@@ -424,7 +451,18 @@ export default function InvoiceDialog({
                 <label className="field"><span>Issue date</span><input type="date" value={issueDate} onChange={(event) => setIssueDate(event.target.value)} required /></label>
                 <label className="field"><span>Due date</span><input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} required /></label>
               </div>
-              {customer && <div className="designer-customer-summary"><strong>{customer.name}</strong><span>{[customer.company, customer.email, customer.phone, customer.address].filter(Boolean).join(" · ")}</span></div>}
+              {!customer && <div className="designer-recipient-fields">
+                <p>Enter recipient details manually, or leave them blank for a walk-in invoice.</p>
+                <div className="designer-fields">
+                  <label className="field"><span>Recipient name (optional)</span><input value={recipientName} onChange={(event) => setRecipientName(event.target.value)} /></label>
+                  <label className="field"><span>Company (optional)</span><input value={recipientCompany} onChange={(event) => setRecipientCompany(event.target.value)} /></label>
+                  <label className="field"><span>Email (optional)</span><input type="email" value={recipientEmail} onChange={(event) => setRecipientEmail(event.target.value)} /></label>
+                  <label className="field"><span>Phone (optional)</span><input value={recipientPhone} onChange={(event) => setRecipientPhone(event.target.value)} /></label>
+                  <label className="field"><span>Billing address (optional)</span><input value={recipientAddress} onChange={(event) => setRecipientAddress(event.target.value)} /></label>
+                </div>
+                <label className="designer-save-customer"><input type="checkbox" checked={saveCustomerToList} onChange={(event) => setSaveCustomerToList(event.target.checked)} /><span>Save these details to Customer List</span></label>
+              </div>}
+              {customer && <div className="designer-customer-summary"><strong>{recipient.company || recipient.name}</strong><span>{[recipient.company ? recipient.name : "", recipient.email, recipient.phone, recipient.address].filter(Boolean).join(" · ")}</span></div>}
             </div>
 
             <div className="designer-form-section designer-items-section">
@@ -495,7 +533,7 @@ export default function InvoiceDialog({
                   </header>
                   <div className="designer-paper-rule" />
                   <div className="designer-paper-meta">
-                    <div><span>BILL TO</span><strong>{customer?.company || customer?.name || "Customer name"}</strong><p>{customer?.company ? customer.name : ""}</p><p>{customer?.address}</p><p>{customer?.email}</p></div>
+                    <div><span>BILL TO</span><strong>{recipient.company || recipient.name || "Walk-in Customer"}</strong><p>{recipient.company ? recipient.name : ""}</p><p>{recipient.address}</p><p>{recipient.email}</p><p>{recipient.phone}</p></div>
                     <div><span>ISSUED</span><strong>{formatDate(issueDate)}</strong><span>DUE DATE</span><strong>{formatDate(dueDate)}</strong></div>
                   </div>
                   <table className="designer-paper-table">
@@ -525,8 +563,8 @@ export default function InvoiceDialog({
         <footer className="designer-footer">
           <button type="button" className="designer-cancel-button" onClick={onClose}>Cancel</button>
           <div>
-            <button type="button" className="designer-draft-button" disabled={!customer || hasInvalidItem} onClick={() => save(true)}>{isEditing ? "Save changes" : "Save draft"}</button>
-            <button type="button" className="designer-issue-button" disabled={!customer || hasInvalidItem || totalCents <= 0} onClick={() => save(false)}>{isEditing ? "Update & issue" : "Generate invoice"} <FileText size={15} /></button>
+            <button type="button" className="designer-draft-button" disabled={hasInvalidItem} onClick={() => save(true)}>{isEditing ? "Save changes" : "Save draft"}</button>
+            <button type="button" className="designer-issue-button" disabled={hasInvalidItem || totalCents <= 0} onClick={() => save(false)}>{isEditing ? "Update & issue" : "Generate invoice"} <FileText size={15} /></button>
           </div>
         </footer>
       </section>

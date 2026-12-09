@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { businessUserSchema, calculateExpenseTax, calculateInvoice, createInvoiceSchema, expenseSchema, loginSchema, productSchema, registerSchema, supplierSchema } from "./domain.js";
+import { businessUserSchema, calculateExpenseTax, calculateInvoice, createInvoiceSchema, createQuotationSchema, expenseSchema, loginSchema, productSchema, registerSchema, supplierSchema } from "./domain.js";
 
 test("login validates email and defaults to a temporary session", () => {
   const credentials = { email: "  OWNER@example.com ", password: "passphrase" };
@@ -61,6 +61,30 @@ test("invoice input rejects excessive quantity precision and empty line items", 
   };
   assert.equal(createInvoiceSchema.safeParse(invoice).success, false);
   assert.equal(createInvoiceSchema.safeParse({ ...invoice, items: [] }).success, false);
+});
+
+test("invoices and quotations accept no customer or an unregistered manual recipient", () => {
+  const invoice = {
+    dueDate: "2026-12-20",
+    items: [{ description: "Consultation", quantity: 1, unitPriceCents: 5000 }],
+  };
+  const optionalInvoice = createInvoiceSchema.parse(invoice);
+  assert.equal(optionalInvoice.customerId, null);
+  assert.equal(optionalInvoice.recipientName, "");
+  assert.equal(optionalInvoice.saveCustomerToList, false);
+
+  const manualRecipient = {
+    ...invoice,
+    recipientName: "Walk-in recipient",
+    recipientEmail: "recipient@example.test",
+    recipientAddress: "Nairobi",
+  };
+  assert.equal(createInvoiceSchema.parse(manualRecipient).recipientName, "Walk-in recipient");
+  assert.equal(createInvoiceSchema.safeParse({ ...manualRecipient, recipientEmail: "not-an-email" }).success, false);
+  assert.equal(createQuotationSchema.parse({
+    items: invoice.items,
+    expiryDate: "2027-01-20",
+  }).customerId, null);
 });
 
 test("invoice design settings are validated and retained for the generated document", () => {

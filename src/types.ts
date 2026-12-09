@@ -42,9 +42,13 @@ export type InvoicePhoto = {
 export type Invoice = {
   id: string;
   number: string;
-  customerId: string;
+  customerId: string | null;
   customerName: string;
   customerEmail: string;
+  customerCompany?: string;
+  customerPhone?: string;
+  customerAddress?: string;
+  saveCustomerToList?: boolean;
   issueDate: string;
   dueDate: string;
   items: InvoiceItem[];
@@ -90,8 +94,13 @@ export type Payment = {
 export type Quotation = {
   id: string;
   number: string;
-  customerId: string;
+  customerId: string | null;
   customerName: string;
+  customerEmail?: string;
+  customerCompany?: string;
+  customerPhone?: string;
+  customerAddress?: string;
+  saveCustomerToList?: boolean;
   currency: string;
   issueDate: string;
   expiryDate: string;

@@ -75,7 +75,8 @@ type ApiInvoiceItem = {
 };
 
 type ApiInvoice = {
-  id: string; invoiceNumber: string; customerId: string; customerName: string; customerEmail: string | null;
+  id: string; invoiceNumber: string; customerId: string | null; customerName: string; customerEmail: string | null;
+  customerCompany?: string | null; customerPhone?: string | null; customerAddress?: string | null;
   issueDate: string; dueDate: string; items: ApiInvoiceItem[]; subtotalCents: number; taxRateBps: number;
   taxCents: number; totalCents: number; amountPaidCents: number; discountCents: number; currency: string;
   creditedCents: number; notes: string; status: string;
@@ -171,6 +172,9 @@ export async function loadWorkspaceData(currentSettings: AppSettings): Promise<W
       customerId: invoice.customerId,
       customerName: invoice.customerName,
       customerEmail: invoice.customerEmail ?? "",
+      customerCompany: invoice.customerCompany ?? "",
+      customerPhone: invoice.customerPhone ?? "",
+      customerAddress: invoice.customerAddress ?? "",
       issueDate: String(invoice.issueDate).slice(0, 10),
       dueDate: String(invoice.dueDate).slice(0, 10),
       items: (invoice.items ?? []).map((item) => ({
@@ -214,6 +218,10 @@ export async function loadWorkspaceData(currentSettings: AppSettings): Promise<W
       number: quotation.quotationNumber,
       customerId: quotation.customerId,
       customerName: quotation.customerName,
+      customerEmail: quotation.customerEmail ?? "",
+      customerCompany: quotation.customerCompany ?? "",
+      customerPhone: quotation.customerPhone ?? "",
+      customerAddress: quotation.customerAddress ?? "",
       currency: quotation.currency,
       issueDate: String(quotation.issueDate).slice(0, 10),
       expiryDate: String(quotation.expiryDate).slice(0, 10),
@@ -234,7 +242,8 @@ export async function loadWorkspaceData(currentSettings: AppSettings): Promise<W
 }
 
 type ApiQuotation = {
-  id: string; quotationNumber: string; customerId: string; customerName: string; currency: string;
+  id: string; quotationNumber: string; customerId: string | null; customerName: string;
+  customerEmail?: string | null; customerCompany?: string | null; customerPhone?: string | null; customerAddress?: string | null; currency: string;
   issueDate: string; expiryDate: string; status: Quotation["status"]; subtotalCents: number; discountCents: number;
   taxCents: number; totalCents: number; convertedInvoiceId?: string | null; items: ApiInvoiceItem[];
 };

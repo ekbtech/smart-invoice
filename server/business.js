@@ -4,7 +4,7 @@ import express, { Router } from "express";
 import { z } from "zod";
 import { writeAudit } from "./audit.js";
 import { pool, inTransaction } from "./db.js";
-import { businessUserSchema, calculateExpenseTax, calculateInvoice, createInvoiceSchema, customerSchema, expenseSchema, invoiceDesignConfigSchema, paymentSchema, productSchema, supplierSchema, tenantSettingsSchema } from "./domain.js";
+import { businessUserSchema, calculateExpenseTax, calculateInvoice, createInvoiceSchema, createQuotationSchema, customerSchema, expenseSchema, invoiceDesignConfigSchema, paymentSchema, productSchema, supplierSchema, tenantSettingsSchema } from "./domain.js";
 import { HttpError } from "./errors.js";
 import { detectInvoicePhotoMimeType, detectLetterheadMimeType, detectLogoMimeType } from "./branding.js";
 import { imageFromSnapshot, snapshotImage } from "./invoice-assets.js";
@@ -135,8 +135,11 @@ function serializeInvoice(row) {
   return {
     id: row.id,
     customerId: row.customer_id,
-    customerName: row.customer_name,
-    customerEmail: row.customer_email,
+    customerName: row.customer_name ?? row.recipient_name ?? "",
+    customerEmail: row.customer_email ?? row.recipient_email ?? "",
+    customerCompany: row.customer_company ?? row.recipient_company ?? "",
+    customerPhone: row.customer_phone ?? row.recipient_phone ?? "",
+    customerAddress: row.customer_address ?? row.recipient_address ?? "",
     invoiceNumber: row.invoice_number,
     status: invoiceStatus(row),
     currency: row.currency,
@@ -165,17 +168,65 @@ function serializeInvoice(row) {
 async function invoiceRow(tenantId, invoiceId, connection = pool) {
   const [rows] = await connection.execute(
     `SELECT i.*, dn.id AS delivery_note_id, dn.delivery_number,
-            c.name AS customer_name, c.email AS customer_email,
+            c.name AS customer_name, c.company AS customer_company, c.email AS customer_email,
+            c.phone AS customer_phone, c.billing_address AS customer_address,
             COALESCE((SELECT SUM(cn.amount_cents) FROM credit_notes cn
               WHERE cn.tenant_id = i.tenant_id AND cn.invoice_id = i.id AND cn.status = 'issued'), 0) AS credited_cents
      FROM invoices i
-     INNER JOIN customers c ON c.tenant_id = i.tenant_id AND c.id = i.customer_id
+     LEFT JOIN customers c ON c.tenant_id = i.tenant_id AND c.id = i.customer_id
      LEFT JOIN delivery_notes dn ON dn.tenant_id = i.tenant_id AND dn.invoice_id = i.id
      WHERE i.tenant_id = ? AND i.id = ?
      LIMIT 1`,
     [tenantId, invoiceId],
   );
   return rows[0] ?? null;
+}
+
+async function resolveDocumentRecipient(connection, request, input) {
+  if (input.customerId) {
+    const [customers] = await connection.execute(
+      `SELECT id, name, company, email, phone, billing_address, kra_pin
+       FROM customers WHERE tenant_id = ? AND id = ? AND archived_at IS NULL FOR UPDATE`,
+      [request.tenant.id, input.customerId],
+    );
+    if (!customers.length) throw new HttpError(404, "CUSTOMER_NOT_FOUND", "Customer not found in this business.");
+    const customer = customers[0];
+    return {
+      id: customer.id,
+      name: customer.name,
+      company: customer.company ?? "",
+      email: customer.email ?? "",
+      phone: customer.phone ?? "",
+      address: customer.billing_address ?? "",
+      kraPin: customer.kra_pin ?? "",
+    };
+  }
+
+  const recipient = {
+    id: null,
+    name: input.recipientName,
+    company: input.recipientCompany,
+    email: input.recipientEmail,
+    phone: input.recipientPhone,
+    address: input.recipientAddress,
+  };
+  if (!input.saveCustomerToList) return recipient;
+  if (!recipient.name) {
+    throw new HttpError(400, "CUSTOMER_NAME_REQUIRED", "Enter a recipient name before saving these details to the Customer List.");
+  }
+
+  recipient.id = randomUUID();
+  await connection.execute(
+    `INSERT INTO customers (id, tenant_id, name, company, email, phone, billing_address)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [recipient.id, request.tenant.id, recipient.name, recipient.company || null, recipient.email || null,
+      recipient.phone || null, recipient.address || null],
+  );
+  await writeAudit(connection, {
+    tenantId: request.tenant.id, userId: request.auth.userId, action: "customer.created",
+    entityType: "customer", entityId: recipient.id, details: { source: "document_recipient" },
+  });
+  return recipient;
 }
 
 async function invoiceItems(tenantId, invoiceId, connection = pool) {
@@ -782,14 +833,15 @@ router.get("/invoices", requirePermission("invoices:read"), async (request, resp
   const like = `%${search}%`;
   const [rows] = await pool.execute(
     `SELECT i.*, dn.id AS delivery_note_id, dn.delivery_number,
-            c.name AS customer_name, c.email AS customer_email,
+            c.name AS customer_name, c.company AS customer_company, c.email AS customer_email,
+            c.phone AS customer_phone, c.billing_address AS customer_address,
             COALESCE((SELECT SUM(cn.amount_cents) FROM credit_notes cn
               WHERE cn.tenant_id = i.tenant_id AND cn.invoice_id = i.id AND cn.status = 'issued'), 0) AS credited_cents
      FROM invoices i
-     INNER JOIN customers c ON c.tenant_id = i.tenant_id AND c.id = i.customer_id
+     LEFT JOIN customers c ON c.tenant_id = i.tenant_id AND c.id = i.customer_id
      LEFT JOIN delivery_notes dn ON dn.tenant_id = i.tenant_id AND dn.invoice_id = i.id
      WHERE i.tenant_id = ?
-       AND (? = '' OR i.invoice_number LIKE ? OR c.name LIKE ? OR c.email LIKE ?)
+       AND (? = '' OR i.invoice_number LIKE ? OR COALESCE(c.name, i.recipient_name, '') LIKE ? OR COALESCE(c.email, i.recipient_email, '') LIKE ?)
      ORDER BY i.created_at DESC LIMIT ? OFFSET ?`,
     [request.tenant.id, search, like, like, like, limit, offset],
   );
@@ -827,12 +879,13 @@ router.get("/invoices/:id", requirePermission("invoices:read"), async (request, 
   const id = routeId(request.params.id);
   const [rows] = await pool.execute(
     `SELECT i.*, dn.id AS delivery_note_id, dn.delivery_number,
-            c.name AS customer_name, c.email AS customer_email,
+            c.name AS customer_name, c.company AS customer_company, c.email AS customer_email,
+            c.phone AS customer_phone, c.billing_address AS customer_address,
             COALESCE((SELECT SUM(cn.amount_cents) FROM credit_notes cn
               WHERE cn.tenant_id = i.tenant_id AND cn.invoice_id = i.id AND cn.status = 'issued'), 0) AS credited_cents,
             tpl.name AS template_name, i.template_config_snapshot AS template_config_snapshot
      FROM invoices i
-     INNER JOIN customers c ON c.tenant_id = i.tenant_id AND c.id = i.customer_id
+     LEFT JOIN customers c ON c.tenant_id = i.tenant_id AND c.id = i.customer_id
      LEFT JOIN delivery_notes dn ON dn.tenant_id = i.tenant_id AND dn.invoice_id = i.id
      LEFT JOIN invoice_templates tpl ON tpl.tenant_id = i.tenant_id AND tpl.id = i.template_id
      WHERE i.tenant_id = ? AND i.id = ? LIMIT 1`,
@@ -976,7 +1029,7 @@ router.get("/invoices/:id/pdf", requirePermission("invoices:read"), async (reque
               WHERE cn.tenant_id = i.tenant_id AND cn.invoice_id = i.id AND cn.status = 'issued'), 0) AS credited_cents
      FROM invoices i
      INNER JOIN tenants t ON t.id = i.tenant_id
-     INNER JOIN customers c ON c.tenant_id = i.tenant_id AND c.id = i.customer_id
+     LEFT JOIN customers c ON c.tenant_id = i.tenant_id AND c.id = i.customer_id
      WHERE i.tenant_id = ? AND i.id = ? LIMIT 1`,
     [request.tenant.id, id],
   );
@@ -1011,11 +1064,11 @@ router.get("/invoices/:id/pdf", requirePermission("invoices:read"), async (reque
       invoiceLayout: savedBusiness.invoiceLayout ?? row.invoice_layout,
     },
     customer: snapshot?.customer ?? {
-      name: row.customer_name,
-      company: row.customer_company,
-      email: row.customer_email,
-      phone: row.customer_phone,
-      billingAddress: row.customer_address,
+      name: row.customer_name ?? row.recipient_name,
+      company: row.customer_company ?? row.recipient_company,
+      email: row.customer_email ?? row.recipient_email,
+      phone: row.customer_phone ?? row.recipient_phone,
+      billingAddress: row.customer_address ?? row.recipient_address,
       kraPin: row.customer_kra_pin,
     },
     template: snapshot?.template ?? {
@@ -1324,11 +1377,15 @@ router.get("/quotations", requirePermission("invoices:read"), async (request, re
             q.issue_date AS issueDate, q.expiry_date AS expiryDate,
             q.subtotal_cents AS subtotalCents, q.tax_rate_bps AS taxRateBps,
           q.discount_cents AS discountCents, q.tax_cents AS taxCents, q.total_cents AS totalCents,
-            q.converted_invoice_id AS convertedInvoiceId, c.id AS customerId,
-            c.name AS customerName, c.email AS customerEmail
+            q.converted_invoice_id AS convertedInvoiceId, q.customer_id AS customerId,
+            COALESCE(c.name, q.recipient_name, '') AS customerName,
+            COALESCE(c.company, q.recipient_company, '') AS customerCompany,
+            COALESCE(c.email, q.recipient_email, '') AS customerEmail,
+            COALESCE(c.phone, q.recipient_phone, '') AS customerPhone,
+            COALESCE(c.billing_address, q.recipient_address, '') AS customerAddress
      FROM quotations q
-     INNER JOIN customers c ON c.tenant_id = q.tenant_id AND c.id = q.customer_id
-     WHERE q.tenant_id = ? AND (? = '' OR q.quotation_number LIKE ? OR c.name LIKE ?)
+     LEFT JOIN customers c ON c.tenant_id = q.tenant_id AND c.id = q.customer_id
+     WHERE q.tenant_id = ? AND (? = '' OR q.quotation_number LIKE ? OR COALESCE(c.name, q.recipient_name, '') LIKE ?)
      ORDER BY q.created_at DESC LIMIT ? OFFSET ?`,
     [request.tenant.id, search, like, like, limit, offset],
   );
@@ -1367,23 +1424,21 @@ router.get("/quotations", requirePermission("invoices:read"), async (request, re
 });
 
 router.post("/quotations", requirePermission("invoices:write"), requirePlanFeature("quotations"), async (request, response) => {
-  const input = createInvoiceSchema.extend({ expiryDate: z.string().date() }).omit({ dueDate: true, issueNow: true }).parse(request.body);
+  const input = createQuotationSchema.parse(request.body);
   const quotation = await inTransaction(async (connection) => {
-    const [customers] = await connection.execute(
-      "SELECT id, name FROM customers WHERE tenant_id = ? AND id = ? AND archived_at IS NULL FOR UPDATE",
-      [request.tenant.id, input.customerId],
-    );
-    if (!customers.length) throw new HttpError(404, "CUSTOMER_NOT_FOUND", "Customer not found in this business.");
+    const customer = await resolveDocumentRecipient(connection, request, input);
     const calculation = calculateInvoice(input.items, input.discountCents, input.taxRateBps ?? request.tenant.tax_rate_bps);
     const id = randomUUID();
     const issueDate = input.issueDate ?? new Date().toISOString().slice(0, 10);
     const year = Number(issueDate.slice(0, 4));
     const quotationNumber = await getNextInvoiceNumber(connection, request.tenant.id, year, `${request.tenant.invoice_prefix}-Q`);
     await connection.execute(
-      `INSERT INTO quotations (id, tenant_id, customer_id, quotation_number, status, currency, issue_date,
+      `INSERT INTO quotations (id, tenant_id, customer_id, recipient_name, recipient_company, recipient_email, recipient_phone, recipient_address,
+       quotation_number, status, currency, issue_date,
        expiry_date, subtotal_cents, discount_cents, tax_rate_bps, tax_cents, total_cents, created_by)
-       VALUES (?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [id, request.tenant.id, input.customerId, quotationNumber, input.currency ?? request.tenant.currency,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, request.tenant.id, customer.id, customer.name || null, customer.company || null, customer.email || null,
+        customer.phone || null, customer.address || null, quotationNumber, input.currency ?? request.tenant.currency,
         issueDate, input.expiryDate, calculation.subtotalCents, calculation.discountCents, input.taxRateBps ?? request.tenant.tax_rate_bps,
         calculation.taxCents, calculation.totalCents, request.auth.userId],
     );
@@ -1399,7 +1454,9 @@ router.post("/quotations", requirePermission("invoices:write"), requirePlanFeatu
       entityType: "quotation", entityId: id, details: { quotationNumber, totalCents: calculation.totalCents },
     });
     return {
-      id, quotationNumber, customerId: customers[0].id, customerName: customers[0].name,
+      id, quotationNumber, customerId: customer.id, customerName: customer.name,
+      customerCompany: customer.company, customerEmail: customer.email, customerPhone: customer.phone,
+      customerAddress: customer.address,
       status: "draft", currency: input.currency ?? request.tenant.currency,
       issueDate, expiryDate: input.expiryDate, ...calculation, items: calculation.items,
     };
@@ -1411,10 +1468,11 @@ router.post("/quotations/:id/convert", requirePermission("invoices:write"), requ
   const quotationId = routeId(request.params.id);
   const invoice = await inTransaction(async (connection) => {
     const [quotations] = await connection.execute(
-      `SELECT q.*, c.name AS customer_name, c.email AS customer_email,
+      `SELECT q.*, c.name AS customer_name, c.company AS customer_company, c.email AS customer_email,
+              c.phone AS customer_phone, c.billing_address AS customer_address,
               t.invoice_signature, t.invoice_signature_mime_type,
               t.invoice_stamp, t.invoice_stamp_mime_type
-       FROM quotations q INNER JOIN customers c ON c.tenant_id = q.tenant_id AND c.id = q.customer_id
+       FROM quotations q LEFT JOIN customers c ON c.tenant_id = q.tenant_id AND c.id = q.customer_id
        INNER JOIN tenants t ON t.id = q.tenant_id
        WHERE q.tenant_id = ? AND q.id = ? FOR UPDATE`,
       [request.tenant.id, quotationId],
@@ -1437,7 +1495,13 @@ router.post("/quotations/:id/convert", requirePermission("invoices:write"), requ
         signature: snapshotImage(quotation.invoice_signature, quotation.invoice_signature_mime_type),
         stamp: snapshotImage(quotation.invoice_stamp, quotation.invoice_stamp_mime_type),
       },
-      customer: { name: quotation.customer_name, email: quotation.customer_email },
+      customer: {
+        name: quotation.customer_name ?? quotation.recipient_name,
+        company: quotation.customer_company ?? quotation.recipient_company,
+        email: quotation.customer_email ?? quotation.recipient_email,
+        phone: quotation.customer_phone ?? quotation.recipient_phone,
+        billingAddress: quotation.customer_address ?? quotation.recipient_address,
+      },
       invoice: {
         invoiceNumber, issueDate, dueDate: quotation.expiry_date, currency: quotation.currency,
         subtotalCents: Number(quotation.subtotal_cents), discountCents: Number(quotation.discount_cents),
@@ -1446,10 +1510,12 @@ router.post("/quotations/:id/convert", requirePermission("invoices:write"), requ
       },
     };
     await connection.execute(
-      `INSERT INTO invoices (id, tenant_id, customer_id, invoice_number, status, currency, issue_date, due_date,
+      `INSERT INTO invoices (id, tenant_id, customer_id, recipient_name, recipient_company, recipient_email, recipient_phone, recipient_address,
+       invoice_number, status, currency, issue_date, due_date,
        subtotal_cents, discount_cents, tax_rate_bps, tax_cents, total_cents, issued_snapshot, issued_at, created_by)
-       VALUES (?, ?, ?, ?, 'issued', ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(3), ?)`,
-      [invoiceId, request.tenant.id, quotation.customer_id, invoiceNumber, quotation.currency, issueDate,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'issued', ?, ?, ?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(3), ?)`,
+      [invoiceId, request.tenant.id, quotation.customer_id, quotation.recipient_name, quotation.recipient_company,
+        quotation.recipient_email, quotation.recipient_phone, quotation.recipient_address, invoiceNumber, quotation.currency, issueDate,
         quotation.expiry_date, quotation.subtotal_cents, quotation.discount_cents, quotation.tax_rate_bps, quotation.tax_cents,
         quotation.total_cents, JSON.stringify(snapshot), request.auth.userId],
     );
@@ -1469,7 +1535,11 @@ router.post("/quotations/:id/convert", requirePermission("invoices:write"), requ
       tenantId: request.tenant.id, userId: request.auth.userId, action: "quotation.converted",
       entityType: "quotation", entityId: quotationId, details: { invoiceId, invoiceNumber },
     });
-    return { id: invoiceId, invoiceNumber, customerId: quotation.customer_id, customerName: quotation.customer_name, status: "issued", currency: quotation.currency, totalCents: Number(quotation.total_cents) };
+    return {
+      id: invoiceId, invoiceNumber, customerId: quotation.customer_id,
+      customerName: quotation.customer_name ?? quotation.recipient_name ?? "",
+      status: "issued", currency: quotation.currency, totalCents: Number(quotation.total_cents),
+    };
   });
   response.status(201).json({ data: invoice });
 });
@@ -1529,19 +1599,19 @@ router.get("/adjustment-notes", requirePermission("invoices:read"), async (reque
   const [rows] = await pool.execute(
     `SELECT * FROM (
        SELECT n.id, 'credit' AS kind, n.note_number AS noteNumber, n.invoice_id AS invoiceId,
-              i.invoice_number AS invoiceNumber, i.currency, c.name AS customerName, n.reason,
+              i.invoice_number AS invoiceNumber, i.currency, COALESCE(c.name, i.recipient_name, '') AS customerName, n.reason,
               n.amount_cents AS amountCents, n.status, n.created_at AS createdAt
        FROM credit_notes n
        INNER JOIN invoices i ON i.tenant_id = n.tenant_id AND i.id = n.invoice_id
-       INNER JOIN customers c ON c.tenant_id = i.tenant_id AND c.id = i.customer_id
+       LEFT JOIN customers c ON c.tenant_id = i.tenant_id AND c.id = i.customer_id
        WHERE n.tenant_id = ?
        UNION ALL
        SELECT n.id, 'debit' AS kind, n.note_number AS noteNumber, n.invoice_id AS invoiceId,
-              i.invoice_number AS invoiceNumber, i.currency, c.name AS customerName, n.reason,
+              i.invoice_number AS invoiceNumber, i.currency, COALESCE(c.name, i.recipient_name, '') AS customerName, n.reason,
               n.amount_cents AS amountCents, n.status, n.created_at AS createdAt
        FROM debit_notes n
        INNER JOIN invoices i ON i.tenant_id = n.tenant_id AND i.id = n.invoice_id
-       INNER JOIN customers c ON c.tenant_id = i.tenant_id AND c.id = i.customer_id
+       LEFT JOIN customers c ON c.tenant_id = i.tenant_id AND c.id = i.customer_id
        WHERE n.tenant_id = ?
      ) adjustment_notes
      ORDER BY createdAt DESC LIMIT ? OFFSET ?`,
@@ -1932,13 +2002,7 @@ router.post("/invoices", requirePermission("invoices:write"), async (request, re
   try {
     invoice = await inTransaction(async (connection) => {
       if (input.issueNow) await assertInvoiceCapacity(connection, request.tenant.id, undefined, undefined, request.isPlatformAdmin);
-      const [customers] = await connection.execute(
-        `SELECT id, name, company, email, phone, billing_address, kra_pin
-         FROM customers WHERE tenant_id = ? AND id = ? AND archived_at IS NULL FOR UPDATE`,
-        [request.tenant.id, input.customerId],
-      );
-      if (!customers.length) throw new HttpError(404, "CUSTOMER_NOT_FOUND", "Customer not found in this business.");
-      const customer = customers[0];
+      const customer = await resolveDocumentRecipient(connection, request, input);
       const calculated = calculateInvoice(input.items, input.discountCents, input.taxRateBps ?? request.tenant.tax_rate_bps);
       if (input.issueNow && calculated.totalCents <= 0) throw new HttpError(400, "ZERO_TOTAL", "An issued invoice must have a total greater than zero.");
       const [templates] = input.templateId
@@ -1983,8 +2047,8 @@ router.post("/invoices", requirePermission("invoices:write"), async (request, re
           company: customer.company,
           email: customer.email,
           phone: customer.phone,
-          billingAddress: customer.billing_address,
-          kraPin: customer.kra_pin,
+          billingAddress: customer.address,
+          kraPin: customer.kraPin,
         },
         invoice: { invoiceNumber, issueDate, dueDate: input.dueDate, currency, ...calculated },
         template: templateConfig ? { id: template?.id ?? null, name: template?.name ?? null, config: templateConfig } : null,
@@ -1992,12 +2056,14 @@ router.post("/invoices", requirePermission("invoices:write"), async (request, re
 
       await connection.execute(
         `INSERT INTO invoices
-         (id, tenant_id, customer_id, template_id, template_name_snapshot, template_config_snapshot,
+         (id, tenant_id, customer_id, recipient_name, recipient_company, recipient_email, recipient_phone, recipient_address,
+          template_id, template_name_snapshot, template_config_snapshot,
           invoice_number, status, currency, issue_date, due_date,
           subtotal_cents, discount_cents, tax_rate_bps, tax_cents, total_cents, notes, terms,
           issued_snapshot, issued_at, created_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [id, request.tenant.id, customer.id, template?.id ?? null, template?.name ?? null,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [id, request.tenant.id, customer.id, customer.name || null, customer.company || null, customer.email || null,
+          customer.phone || null, customer.address || null, template?.id ?? null, template?.name ?? null,
           templateConfig ? JSON.stringify(templateConfig) : null, invoiceNumber, status, currency, issueDate, input.dueDate,
           calculated.subtotalCents, calculated.discountCents, input.taxRateBps ?? request.tenant.tax_rate_bps,
           calculated.taxCents, calculated.totalCents, input.notes || null, input.terms || null,
@@ -2044,13 +2110,7 @@ router.patch("/invoices/:id", requirePermission("invoices:write"), async (reques
     if (!existing.length) throw new HttpError(404, "INVOICE_NOT_FOUND", "Invoice not found in this business.");
     if (existing[0].status !== "draft") throw new HttpError(409, "INVOICE_NOT_EDITABLE", "Only draft invoices can be edited. Use an adjustment note for an issued invoice.");
 
-    const [customers] = await connection.execute(
-      `SELECT id, name, company, email, phone, billing_address, kra_pin
-       FROM customers WHERE tenant_id = ? AND id = ? AND archived_at IS NULL FOR UPDATE`,
-      [request.tenant.id, input.customerId],
-    );
-    if (!customers.length) throw new HttpError(404, "CUSTOMER_NOT_FOUND", "Customer not found in this business.");
-    const customer = customers[0];
+    const customer = await resolveDocumentRecipient(connection, request, input);
     let calculated;
     try {
       calculated = calculateInvoice(input.items, input.discountCents, input.taxRateBps ?? request.tenant.tax_rate_bps);
@@ -2078,11 +2138,13 @@ router.patch("/invoices/:id", requirePermission("invoices:write"), async (reques
     const currency = input.currency ?? request.tenant.currency;
     await connection.execute(
       `UPDATE invoices
-       SET customer_id = ?, template_id = ?, template_name_snapshot = ?, template_config_snapshot = ?,
+       SET customer_id = ?, recipient_name = ?, recipient_company = ?, recipient_email = ?,
+           recipient_phone = ?, recipient_address = ?, template_id = ?, template_name_snapshot = ?, template_config_snapshot = ?,
            currency = ?, issue_date = ?, due_date = ?, subtotal_cents = ?, discount_cents = ?,
            tax_rate_bps = ?, tax_cents = ?, total_cents = ?, notes = ?, terms = ?
        WHERE tenant_id = ? AND id = ?`,
-      [customer.id, template?.id ?? null, template?.name ?? null, templateConfig ? JSON.stringify(templateConfig) : null,
+      [customer.id, customer.name || null, customer.company || null, customer.email || null, customer.phone || null,
+        customer.address || null, template?.id ?? null, template?.name ?? null, templateConfig ? JSON.stringify(templateConfig) : null,
         currency, issueDate, input.dueDate, calculated.subtotalCents, calculated.discountCents,
         input.taxRateBps ?? request.tenant.tax_rate_bps, calculated.taxCents, calculated.totalCents,
         input.notes || null, input.terms || null, request.tenant.id, id],
@@ -2120,7 +2182,7 @@ router.post("/invoices/:id/issue", requirePermission("invoices:write"), async (r
               c.phone AS customer_phone, c.billing_address AS customer_address, c.kra_pin AS customer_kra_pin
        FROM invoices i
        INNER JOIN tenants t ON t.id = i.tenant_id
-       INNER JOIN customers c ON c.tenant_id = i.tenant_id AND c.id = i.customer_id
+       LEFT JOIN customers c ON c.tenant_id = i.tenant_id AND c.id = i.customer_id
        WHERE i.tenant_id = ? AND i.id = ? FOR UPDATE`,
       [request.tenant.id, id],
     );
@@ -2138,8 +2200,12 @@ router.post("/invoices/:id/issue", requirePermission("invoices:write"), async (r
         stamp: snapshotImage(row.invoice_stamp, row.invoice_stamp_mime_type),
       },
       customer: {
-        name: row.customer_name, company: row.customer_company, email: row.customer_email,
-        phone: row.customer_phone, billingAddress: row.customer_address, kraPin: row.customer_kra_pin,
+        name: row.customer_name ?? row.recipient_name,
+        company: row.customer_company ?? row.recipient_company,
+        email: row.customer_email ?? row.recipient_email,
+        phone: row.customer_phone ?? row.recipient_phone,
+        billingAddress: row.customer_address ?? row.recipient_address,
+        kraPin: row.customer_kra_pin,
       },
       invoice: {
         invoiceNumber: row.invoice_number, issueDate: row.issue_date, dueDate: row.due_date,
@@ -2197,13 +2263,13 @@ router.get("/payments", requirePermission("payments:read"), async (request, resp
   const [rows] = await pool.execute(
     `SELECT p.id, p.amount_cents AS amountCents, p.currency, p.method, p.reference,
             p.received_at AS receivedAt, i.id AS invoiceId, i.invoice_number AS invoiceNumber,
-            c.name AS customerName, a.amount_cents AS allocatedCents
+            COALESCE(c.name, i.recipient_name, '') AS customerName, a.amount_cents AS allocatedCents
      FROM payments p
-     INNER JOIN customers c ON c.tenant_id = p.tenant_id AND c.id = p.customer_id
+     LEFT JOIN customers c ON c.tenant_id = p.tenant_id AND c.id = p.customer_id
      LEFT JOIN payment_allocations a ON a.tenant_id = p.tenant_id AND a.payment_id = p.id
      LEFT JOIN invoices i ON i.tenant_id = a.tenant_id AND i.id = a.invoice_id
      WHERE p.tenant_id = ? AND p.status = 'completed'
-       AND (? = '' OR c.name LIKE ? OR p.reference LIKE ? OR i.invoice_number LIKE ?)
+       AND (? = '' OR COALESCE(c.name, i.recipient_name, '') LIKE ? OR p.reference LIKE ? OR i.invoice_number LIKE ?)
      ORDER BY p.received_at DESC LIMIT ? OFFSET ?`,
     [request.tenant.id, search, like, like, like, limit, offset],
   );
@@ -2219,9 +2285,13 @@ router.get("/payments/:id/receipt.pdf", requirePermission("payments:read"), asyn
   const id = routeId(request.params.id);
   const [rows] = await pool.execute(
     `SELECT p.id, p.amount_cents, p.currency, p.method, p.reference, p.received_at, p.status,
-            c.name AS customer_name, c.company AS customer_company, c.email AS customer_email
+            COALESCE(c.name, i.recipient_name, '') AS customer_name,
+            COALESCE(c.company, i.recipient_company, '') AS customer_company,
+            COALESCE(c.email, i.recipient_email, '') AS customer_email
      FROM payments p
-     INNER JOIN customers c ON c.tenant_id = p.tenant_id AND c.id = p.customer_id
+     LEFT JOIN customers c ON c.tenant_id = p.tenant_id AND c.id = p.customer_id
+     LEFT JOIN payment_allocations a ON a.tenant_id = p.tenant_id AND a.payment_id = p.id
+     LEFT JOIN invoices i ON i.tenant_id = a.tenant_id AND i.id = a.invoice_id
      WHERE p.tenant_id = ? AND p.id = ? LIMIT 1`,
     [request.tenant.id, id],
   );
@@ -2267,7 +2337,7 @@ router.post("/payments", requirePermission("payments:write"), requirePlanFeature
   const input = paymentSchema.parse(request.body);
   const payment = await inTransaction(async (connection) => {
     const [rows] = await connection.execute(
-      `SELECT i.id, i.customer_id, i.invoice_number, i.status, i.currency,
+      `SELECT i.id, i.customer_id, i.recipient_name, i.invoice_number, i.status, i.currency,
               i.total_cents, i.amount_paid_cents,
               COALESCE((SELECT SUM(cn.amount_cents) FROM credit_notes cn
                 WHERE cn.tenant_id = i.tenant_id AND cn.invoice_id = i.id AND cn.status = 'issued'), 0) AS credited_cents
@@ -2307,7 +2377,7 @@ router.post("/payments", requirePermission("payments:write"), requirePlanFeature
       [request.tenant.id, invoice.customer_id],
     );
     return {
-      id, invoiceId: invoice.id, invoiceNumber: invoice.invoice_number, customerName: customers[0]?.name ?? "",
+      id, invoiceId: invoice.id, invoiceNumber: invoice.invoice_number, customerName: customers[0]?.name ?? invoice.recipient_name ?? "",
       amountCents: input.amountCents, currency: invoice.currency, method: input.method,
       reference: input.reference || "", receivedAt,
     };
@@ -2401,13 +2471,14 @@ router.get("/reports/exports/:report", requirePermission("reports:read"), requir
   if (report === "invoices" || report === "outstanding") {
     const outstandingOnly = report === "outstanding" ? "AND i.status = 'issued' AND i.total_cents > i.amount_paid_cents + COALESCE(credited.amount_cents, 0)" : "";
     const [rows] = await pool.execute(
-      `SELECT i.invoice_number, c.name AS customer_name, c.email AS customer_email, i.status,
+      `SELECT i.invoice_number, COALESCE(c.name, i.recipient_name, '') AS customer_name,
+              COALESCE(c.email, i.recipient_email, '') AS customer_email, i.status,
               i.issue_date, i.due_date, i.currency, i.subtotal_cents, i.discount_cents,
               i.tax_rate_bps, i.tax_cents, i.total_cents, i.amount_paid_cents,
               COALESCE(credited.amount_cents, 0) AS credited_cents,
               GREATEST(0, i.total_cents - i.amount_paid_cents - COALESCE(credited.amount_cents, 0)) AS balance_cents
        FROM invoices i
-       INNER JOIN customers c ON c.tenant_id = i.tenant_id AND c.id = i.customer_id
+       LEFT JOIN customers c ON c.tenant_id = i.tenant_id AND c.id = i.customer_id
        LEFT JOIN (
          SELECT tenant_id, invoice_id, SUM(amount_cents) AS amount_cents
          FROM credit_notes WHERE status = 'issued' GROUP BY tenant_id, invoice_id
@@ -2429,11 +2500,12 @@ router.get("/reports/exports/:report", requirePermission("reports:read"), requir
   if (report === "payments") {
     const [rows] = await pool.execute(
       `SELECT p.id AS payment_id, DATE_FORMAT(p.received_at, '%Y-%m-%d %H:%i:%s') AS received_at,
-              p.status, c.name AS customer_name, c.email AS customer_email,
+              p.status, COALESCE(c.name, i.recipient_name, '') AS customer_name,
+              COALESCE(c.email, i.recipient_email, '') AS customer_email,
               i.invoice_number, a.amount_cents AS allocated_cents, p.amount_cents, p.currency,
               p.method, p.reference
        FROM payments p
-       INNER JOIN customers c ON c.tenant_id = p.tenant_id AND c.id = p.customer_id
+       LEFT JOIN customers c ON c.tenant_id = p.tenant_id AND c.id = p.customer_id
        LEFT JOIN payment_allocations a ON a.tenant_id = p.tenant_id AND a.payment_id = p.id
        LEFT JOIN invoices i ON i.tenant_id = a.tenant_id AND i.id = a.invoice_id
        WHERE p.tenant_id = ?${rangeFilterSql}

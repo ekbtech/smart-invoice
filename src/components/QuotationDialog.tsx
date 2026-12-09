@@ -18,7 +18,13 @@ function blankItem(): InvoiceItem {
 }
 
 export default function QuotationDialog({ customers, products, currency, taxRateBps, onClose, onSave }: Props) {
-  const [customerId, setCustomerId] = useState(customers[0]?.id ?? "");
+  const [customerId, setCustomerId] = useState("");
+  const [recipientName, setRecipientName] = useState("");
+  const [recipientCompany, setRecipientCompany] = useState("");
+  const [recipientEmail, setRecipientEmail] = useState("");
+  const [recipientPhone, setRecipientPhone] = useState("");
+  const [recipientAddress, setRecipientAddress] = useState("");
+  const [saveCustomerToList, setSaveCustomerToList] = useState(false);
   const [expiryDate, setExpiryDate] = useState(() => {
     const date = new Date();
     date.setDate(date.getDate() + 30);
@@ -28,23 +34,56 @@ export default function QuotationDialog({ customers, products, currency, taxRate
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const customer = customers.find((entry) => entry.id === customerId);
+  const recipient = customer ? {
+    name: customer.name,
+    company: customer.company,
+    email: customer.email,
+    phone: customer.phone,
+    address: customer.address,
+  } : {
+    name: recipientName,
+    company: recipientCompany,
+    email: recipientEmail,
+    phone: recipientPhone,
+    address: recipientAddress,
+  };
   const subtotalCents = useMemo(() => items.reduce((sum, item) => sum + Math.round(item.quantity * item.unitPriceCents), 0), [items]);
   const taxCents = Math.round(subtotalCents * taxRateBps / 10000);
+  const hasInvalidItem = items.some((item) =>
+    !item.description.trim()
+    || !Number.isFinite(item.quantity)
+    || item.quantity <= 0
+    || !Number.isSafeInteger(item.unitPriceCents)
+    || item.unitPriceCents < 0,
+  );
 
   function updateItem(id: string, updates: Partial<InvoiceItem>) {
     setItems((current) => current.map((item) => item.id === id ? { ...item, ...updates } : item));
   }
 
   async function save() {
-    if (!customer || items.some((item) => !item.description.trim() || item.quantity <= 0) || subtotalCents + taxCents <= 0) return;
+    if (saveCustomerToList && !customer && !recipientName.trim()) {
+      setError("Enter a recipient name before saving these details to the Customer List.");
+      return;
+    }
+    if (!customer && recipientEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail)) {
+      setError("Enter a valid recipient email address.");
+      return;
+    }
+    if (hasInvalidItem || subtotalCents + taxCents <= 0) return;
     setBusy(true);
     setError("");
     try {
       await onSave({
         id: makeId("quotation"),
         number: "",
-        customerId: customer.id,
-        customerName: customer.name,
+        customerId: customer?.id ?? null,
+        customerName: recipient.name,
+        customerEmail: recipient.email,
+        customerCompany: recipient.company,
+        customerPhone: recipient.phone,
+        customerAddress: recipient.address,
+        saveCustomerToList: saveCustomerToList && !customer,
         currency,
         issueDate: new Date().toISOString().slice(0, 10),
         expiryDate,
@@ -65,9 +104,21 @@ export default function QuotationDialog({ customers, products, currency, taxRate
   return (
     <Modal title="Create quotation" subtitle="Prepare an estimate before issuing an invoice." onClose={onClose} wide>
       <div className="form-grid invoice-meta">
-        <label className="field"><span>Customer</span><select autoFocus value={customerId} onChange={(event) => setCustomerId(event.target.value)}>{customers.length === 0 && <option value="">Add a customer first</option>}{customers.map((entry) => <option key={entry.id} value={entry.id}>{entry.name} · {entry.company}</option>)}</select></label>
+        <label className="field"><span>Select existing customer (optional)</span><select autoFocus value={customerId} onChange={(event) => setCustomerId(event.target.value)}><option value="">No customer selected</option>{customers.map((entry) => <option key={entry.id} value={entry.id}>{entry.name} · {entry.company}</option>)}</select></label>
         <label className="field"><span>Expiry date</span><input type="date" value={expiryDate} onChange={(event) => setExpiryDate(event.target.value)} /></label>
       </div>
+      {!customer && <div className="quotation-recipient-fields">
+        <p>Enter recipient details manually, or leave them blank for a walk-in quotation.</p>
+        <div className="form-grid invoice-meta">
+          <label className="field"><span>Recipient name (optional)</span><input value={recipientName} onChange={(event) => setRecipientName(event.target.value)} /></label>
+          <label className="field"><span>Company (optional)</span><input value={recipientCompany} onChange={(event) => setRecipientCompany(event.target.value)} /></label>
+          <label className="field"><span>Email (optional)</span><input type="email" value={recipientEmail} onChange={(event) => setRecipientEmail(event.target.value)} /></label>
+          <label className="field"><span>Phone (optional)</span><input value={recipientPhone} onChange={(event) => setRecipientPhone(event.target.value)} /></label>
+          <label className="field"><span>Billing address (optional)</span><input value={recipientAddress} onChange={(event) => setRecipientAddress(event.target.value)} /></label>
+        </div>
+        <label className="designer-save-customer"><input type="checkbox" checked={saveCustomerToList} onChange={(event) => setSaveCustomerToList(event.target.checked)} /><span>Save these details to Customer List</span></label>
+      </div>}
+      {customer && <p className="quote-selected-customer">Recipient: <strong>{recipient.company || recipient.name}</strong>{recipient.email && ` · ${recipient.email}`}</p>}
       <div className="line-items-heading"><div><h3>Estimate items</h3><span>{taxRateBps / 100}% VAT</span></div></div>
       <div className="invoice-item-list">
         {items.map((item) => <div className="invoice-item-row quote-item-row" key={item.id}>
@@ -84,8 +135,7 @@ export default function QuotationDialog({ customers, products, currency, taxRate
       <button className="text-button add-line" onClick={() => setItems((current) => [...current, blankItem()])}><Plus size={16} /> Add line item</button>
       <div className="invoice-bottom"><p className="quote-validity">This quotation is valid until {new Intl.DateTimeFormat("en-KE", { day: "numeric", month: "long", year: "numeric" }).format(new Date(`${expiryDate}T00:00:00`))}.</p><div className="totals-box"><div><span>Subtotal</span><strong>{formatMoney(subtotalCents, currency)}</strong></div><div><span>VAT ({taxRateBps / 100}%)</span><strong>{formatMoney(taxCents, currency)}</strong></div><div className="grand-total"><span>Estimated total</span><strong>{formatMoney(subtotalCents + taxCents, currency)}</strong></div></div></div>
       {error && <p className="inline-error" role="alert">{error}</p>}
-      {customers.length === 0 && <p className="inline-error">Add a customer before creating a quotation.</p>}
-      <div className="modal-actions"><button className="button button-quiet" onClick={onClose}>Cancel</button><button className="button button-primary" disabled={busy || !customer || subtotalCents + taxCents <= 0 || items.some((item) => !item.description.trim() || item.quantity <= 0)} onClick={() => void save()}>{busy ? "Saving…" : "Save quotation"}</button></div>
+      <div className="modal-actions"><button className="button button-quiet" onClick={onClose}>Cancel</button><button className="button button-primary" disabled={busy || subtotalCents + taxCents <= 0 || hasInvalidItem} onClick={() => void save()}>{busy ? "Saving…" : "Save quotation"}</button></div>
     </Modal>
   );
 }

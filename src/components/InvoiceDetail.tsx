@@ -40,7 +40,7 @@ export default function InvoiceDetail({
         </header>}
         {serverMode && settings.letterheadUrl && <p className="settings-note">Your uploaded letterhead is applied to the downloaded invoice PDF.</p>}
         <div className="print-invoice-meta">
-          <div><span>Bill to</span><strong>{invoice.customerName}</strong><p>{invoice.customerEmail}</p></div>
+          <div><span>Bill to</span><strong>{invoice.customerName || "Walk-in Customer"}</strong>{invoice.customerCompany && <p>{invoice.customerCompany}</p>}{invoice.customerEmail && <p>{invoice.customerEmail}</p>}{invoice.customerPhone && <p>{invoice.customerPhone}</p>}{invoice.customerAddress && <p>{invoice.customerAddress}</p>}</div>
           <div><span>Issue date</span><strong>{formatDate(invoice.issueDate)}</strong><span>Due date</span><strong>{formatDate(invoice.dueDate)}</strong></div>
         </div>
         <div className="print-table">

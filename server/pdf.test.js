@@ -25,6 +25,28 @@ test("invoice PDF contains a valid PDF document and invoice details", async () =
   assert.ok(pdf.length > 1000);
 });
 
+test("invoice PDF generates with an empty walk-in recipient", async () => {
+  const pdf = await createInvoicePdf({
+    business: { name: "Example Business" },
+    customer: {},
+    invoiceNumber: "INV-2026-00003",
+    status: "issued",
+    issueDate: "2026-11-16",
+    dueDate: "2026-11-30",
+    currency: "KES",
+    subtotalCents: 5000,
+    discountCents: 0,
+    taxRateBps: 0,
+    taxCents: 0,
+    totalCents: 5000,
+    amountPaidCents: 0,
+    creditedCents: 0,
+    items: [{ description: "Consulting service", quantity: 1, unitPriceCents: 5000, lineTotalCents: 5000 }],
+  });
+  const document = await PDFDocument.load(pdf);
+  assert.equal(document.getPageCount(), 1);
+});
+
 test("custom invoice design renders on every generated page", async () => {
   const pdf = await createInvoicePdf({
     business: { name: "Example Business", email: "billing@example.test", address: "Nairobi" },

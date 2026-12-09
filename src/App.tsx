@@ -510,6 +510,12 @@ function App() {
           method: editing ? "PATCH" : "POST",
           body: JSON.stringify({
             customerId: invoice.customerId,
+            recipientName: invoice.customerName,
+            recipientCompany: invoice.customerCompany ?? "",
+            recipientEmail: invoice.customerEmail,
+            recipientPhone: invoice.customerPhone ?? "",
+            recipientAddress: invoice.customerAddress ?? "",
+            saveCustomerToList: invoice.saveCustomerToList ?? false,
             issueDate: invoice.issueDate,
             dueDate: invoice.dueDate,
             currency: invoice.currency,
@@ -563,15 +569,34 @@ function App() {
       }
       return;
     }
+    let savedInvoice = { ...invoice, saveCustomerToList: false };
+    if (!invoice.customerId && invoice.saveCustomerToList) {
+      if (!invoice.customerName.trim()) {
+        showToast("Enter a recipient name before saving these details to the Customer List.");
+        return;
+      }
+      const customer: Customer = {
+        id: makeId("customer"),
+        name: invoice.customerName,
+        email: invoice.customerEmail,
+        phone: invoice.customerPhone ?? "",
+        company: invoice.customerCompany ?? "",
+        address: invoice.customerAddress ?? "",
+        initials: invoice.customerName.trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase() ?? "").join(""),
+        color: ["violet", "green", "pink", "blue"][Math.floor(Math.random() * 4)],
+      };
+      setCustomers((current) => [customer, ...current]);
+      savedInvoice = { ...savedInvoice, customerId: customer.id };
+    }
     setInvoices((current) => editing
-      ? current.map((entry) => entry.id === invoice.id ? invoice : entry)
-      : [invoice, ...current]);
+      ? current.map((entry) => entry.id === invoice.id ? savedInvoice : entry)
+      : [savedInvoice, ...current]);
     if (view === "Create Invoice") setView("Invoices");
-    if (!invoice.isDraft) setSelectedInvoiceId(invoice.id);
-    setDialog(invoice.isDraft ? null : "detail");
+    if (!savedInvoice.isDraft) setSelectedInvoiceId(savedInvoice.id);
+    setDialog(savedInvoice.isDraft ? null : "detail");
     setInvoiceDialogSource(null);
     setIsEditingInvoice(false);
-    showToast(invoice.isDraft ? (editing ? "Draft invoice changes saved." : "Invoice saved as a draft.") : `${invoice.number} has been issued.`);
+    showToast(savedInvoice.isDraft ? (editing ? "Draft invoice changes saved." : "Invoice saved as a draft.") : `${savedInvoice.number} has been issued.`);
   }
 
   async function savePayment(payment: Payment, returnToPayments = false) {
@@ -778,6 +803,12 @@ function App() {
         method: "POST",
         body: JSON.stringify({
           customerId: quotation.customerId,
+          recipientName: quotation.customerName,
+          recipientCompany: quotation.customerCompany ?? "",
+          recipientEmail: quotation.customerEmail ?? "",
+          recipientPhone: quotation.customerPhone ?? "",
+          recipientAddress: quotation.customerAddress ?? "",
+          saveCustomerToList: quotation.saveCustomerToList ?? false,
           issueDate: quotation.issueDate,
           expiryDate: quotation.expiryDate,
           currency: quotation.currency,
@@ -794,10 +825,27 @@ function App() {
       showToast(`${saved.quotationNumber} saved.`);
       return;
     }
-    setQuotations((current) => [{
+    let savedQuotation = {
       ...quotation,
-      number: `QUO-${new Date().getFullYear()}-${String(current.length + 1).padStart(3, "0")}`,
-    }, ...current]);
+      number: `QUO-${new Date().getFullYear()}-${String(quotations.length + 1).padStart(3, "0")}`,
+      saveCustomerToList: false,
+    };
+    if (!quotation.customerId && quotation.saveCustomerToList) {
+      if (!quotation.customerName.trim()) throw new Error("Enter a recipient name before saving these details to the Customer List.");
+      const customer: Customer = {
+        id: makeId("customer"),
+        name: quotation.customerName,
+        email: quotation.customerEmail ?? "",
+        phone: quotation.customerPhone ?? "",
+        company: quotation.customerCompany ?? "",
+        address: quotation.customerAddress ?? "",
+        initials: quotation.customerName.trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase() ?? "").join(""),
+        color: ["violet", "green", "pink", "blue"][Math.floor(Math.random() * 4)],
+      };
+      setCustomers((current) => [customer, ...current]);
+      savedQuotation = { ...savedQuotation, customerId: customer.id };
+    }
+    setQuotations((current) => [savedQuotation, ...current]);
     setDialog(null);
     showToast("Quotation saved.");
   }
@@ -813,17 +861,15 @@ function App() {
       }
       return;
     }
-    const customer = customers.find((entry) => entry.id === quotation.customerId);
-    if (!customer) {
-      showToast("The quotation customer is no longer available.");
-      return;
-    }
     const invoice: Invoice = {
       id: makeId("invoice"),
       number: getInvoiceNumber(invoices),
-      customerId: customer.id,
-      customerName: customer.name,
-      customerEmail: customer.email,
+      customerId: quotation.customerId,
+      customerName: quotation.customerName,
+      customerEmail: quotation.customerEmail ?? "",
+      customerCompany: quotation.customerCompany,
+      customerPhone: quotation.customerPhone,
+      customerAddress: quotation.customerAddress,
       issueDate: new Date().toISOString().slice(0, 10),
       dueDate: quotation.expiryDate,
       items: quotation.items,
@@ -892,12 +938,6 @@ function App() {
   }
 
   function openCreateInvoice() {
-    if (customers.length === 0) {
-      showToast("Add a customer before creating an invoice.");
-      navigate("Customers");
-      setDialog("customer");
-      return;
-    }
     setInvoiceDialogSource(null);
     setIsEditingInvoice(false);
     navigate("Create Invoice");
@@ -1287,7 +1327,7 @@ function InvoiceTable({ invoices, onOpen, compact = false }: { invoices: Invoice
     <thead><tr><th>INVOICE</th><th>CUSTOMER</th><th>ISSUED</th><th>DUE DATE</th><th>AMOUNT</th><th>STATUS</th><th><span className="sr-only">Actions</span></th></tr></thead>
     <tbody>{invoices.map((invoice) => <tr key={invoice.id} onClick={() => onOpen(invoice)}>
       <td><button className="table-primary-link" onClick={(event) => { event.stopPropagation(); onOpen(invoice); }}>{invoice.number}</button></td>
-      <td><div className="customer-cell"><Avatar name={invoice.customerName} color={colorNames[invoice.customerName.length % colorNames.length]} /><span><strong>{invoice.customerName}</strong><small>{invoice.customerEmail}</small></span></div></td>
+      <td><div className="customer-cell"><Avatar name={invoice.customerName || "Walk-in Customer"} color={colorNames[invoice.customerName.length % colorNames.length]} /><span><strong>{invoice.customerName || "Walk-in Customer"}</strong><small>{invoice.customerEmail}</small></span></div></td>
       <td>{formatDate(invoice.issueDate)}</td><td>{formatDate(invoice.dueDate)}</td><td><strong className="amount-cell">{formatMoney(invoice.totalCents, invoice.currency)}</strong></td>
       <td><StatusBadge status={getInvoiceStatus(invoice)} /></td><td><button className="icon-button row-more" aria-label={`Open ${invoice.number}`} onClick={(event) => { event.stopPropagation(); onOpen(invoice); }}><MoreHorizontal size={18} /></button></td>
     </tr>)}</tbody>
@@ -1543,7 +1583,7 @@ function QuotationsPage({ quotations, onCreate, onConvert }: { quotations: Quota
     <PageHeader eyebrow="BEFORE THE INVOICE" title="Quotations" description="Share a clear estimate before work begins." action={<button className="button button-primary" onClick={onCreate}><Plus size={17} /> New quotation</button>} />
     {quotations.length === 0
       ? <div className="panel quotation-intro"><div className="quotation-art"><div className="quote-sheet"><span /><span /><span /><span /><strong /></div><span className="quotation-spark">✦</span></div><div><span className="eyebrow">START WITH A CLEAR QUOTE</span><h2>Agree on the details first.</h2><p>Create a professional estimate with itemised services, tax and an expiry date. Convert an accepted quotation into an invoice when you’re ready.</p><button className="button button-secondary" onClick={onCreate}><FilePlus2 size={16} /> Create your first quotation</button></div></div>
-      : <div className="panel listing-panel"><div className="list-toolbar simple-toolbar"><div><strong>{quotations.length} quotations</strong><span> · Your estimates and approvals.</span></div><span className="toolbar-note"><FilePlus2 size={15} /> Quotations</span></div><div className="table-scroll"><table className="data-table"><thead><tr><th>QUOTATION</th><th>CUSTOMER</th><th>ISSUED</th><th>EXPIRES</th><th>AMOUNT</th><th>STATUS</th><th>ACTION</th></tr></thead><tbody>{quotations.map((quotation) => <tr key={quotation.id}><td><strong className="table-primary-link">{quotation.number}</strong></td><td>{quotation.customerName}</td><td>{formatDate(quotation.issueDate)}</td><td>{formatDate(quotation.expiryDate)}</td><td><strong className="amount-cell">{formatMoney(quotation.totalCents, quotation.currency)}</strong></td><td><span className={`status-pill status-${quotation.status === "converted" ? "paid" : quotation.status === "expired" || quotation.status === "rejected" ? "overdue" : "pending"}`}><span className="status-dot" />{quotation.status}</span></td><td>{["draft", "accepted"].includes(quotation.status) && <button className="button button-secondary quote-convert" onClick={() => onConvert(quotation)}>Convert to invoice</button>}</td></tr>)}</tbody></table></div></div>}
+      : <div className="panel listing-panel"><div className="list-toolbar simple-toolbar"><div><strong>{quotations.length} quotations</strong><span> · Your estimates and approvals.</span></div><span className="toolbar-note"><FilePlus2 size={15} /> Quotations</span></div><div className="table-scroll"><table className="data-table"><thead><tr><th>QUOTATION</th><th>CUSTOMER</th><th>ISSUED</th><th>EXPIRES</th><th>AMOUNT</th><th>STATUS</th><th>ACTION</th></tr></thead><tbody>{quotations.map((quotation) => <tr key={quotation.id}><td><strong className="table-primary-link">{quotation.number}</strong></td><td>{quotation.customerName || "Walk-in Customer"}</td><td>{formatDate(quotation.issueDate)}</td><td>{formatDate(quotation.expiryDate)}</td><td><strong className="amount-cell">{formatMoney(quotation.totalCents, quotation.currency)}</strong></td><td><span className={`status-pill status-${quotation.status === "converted" ? "paid" : quotation.status === "expired" || quotation.status === "rejected" ? "overdue" : "pending"}`}><span className="status-dot" />{quotation.status}</span></td><td>{["draft", "accepted"].includes(quotation.status) && <button className="button button-secondary quote-convert" onClick={() => onConvert(quotation)}>Convert to invoice</button>}</td></tr>)}</tbody></table></div></div>}
   </>;
 }
 

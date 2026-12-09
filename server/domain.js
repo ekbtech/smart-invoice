@@ -89,7 +89,13 @@ export const invoiceDesignConfigSchema = z.object({
 });
 
 export const createInvoiceSchema = z.object({
-  customerId: z.string().uuid(),
+  customerId: z.string().uuid().nullable().optional().default(null),
+  recipientName: z.string().trim().max(160).optional().default(""),
+  recipientCompany: z.string().trim().max(160).optional().default(""),
+  recipientEmail: z.union([z.string().trim().email().max(254), z.literal("")]).optional().default(""),
+  recipientPhone: z.string().trim().max(40).optional().default(""),
+  recipientAddress: z.string().trim().max(500).optional().default(""),
+  saveCustomerToList: z.boolean().optional().default(false),
   templateId: z.string().uuid().nullable().optional(),
   templateConfig: invoiceDesignConfigSchema.nullable().optional(),
   issueDate: z.string().date().optional(),
@@ -102,6 +108,10 @@ export const createInvoiceSchema = z.object({
   items: z.array(invoiceItemSchema).min(1).max(100),
   issueNow: z.boolean().optional().default(false),
 });
+
+export const createQuotationSchema = createInvoiceSchema.extend({
+  expiryDate: z.string().date(),
+}).omit({ dueDate: true, issueNow: true });
 
 export const paymentSchema = z.object({
   invoiceId: z.string().uuid(),

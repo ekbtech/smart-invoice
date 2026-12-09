@@ -125,7 +125,7 @@ npm run db:restore -- --file .\backups\smart-invoice-2026-01-31.sipbackup --conf
 
 Replace `smart_invoice_pro` with the exact `DB_NAME` configured in `.env`. Restore refuses a database containing business data, authenticates the complete encrypted file before changing the database, and rolls back on errors. It restores database rows only; any externally stored files must be backed up separately.
 
-The numbered MySQL migrations through `011_product_service_catalog.sql` define the current schema. The API health check and targeted database-backed workflows have passed; this is not a comprehensive integration suite. Do not use this build for live financial data until the remaining gaps are addressed and the deployment is independently reviewed.
+The numbered MySQL migrations through `012_optional_document_customers.sql` define the current schema. Invoice and quotation recipients may be selected from the customer list, entered manually, or left blank; recipient details are saved to the customer list only when explicitly requested. The API health check and targeted database-backed workflows have passed; this is not a comprehensive integration suite. Do not use this build for live financial data until the remaining gaps are addressed and the deployment is independently reviewed.
 
 Run the current automated tests and frontend production build with:
 
