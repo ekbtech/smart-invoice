@@ -199,10 +199,14 @@ function App() {
   const loadingTimer = useRef<number | null>(null);
   const [settings, setSettings] = useState<AppSettings>(() => {
     const savedSettings = readStorage("sip-settings", initialSettings);
+    const savedLightMode = readStorage("sip-light-mode", savedSettings.lightMode);
+    const savedColorTheme = readStorage("sip-color-theme", savedSettings.colorTheme ?? "emerald");
+    const shouldMigrateTheme = !readStorage("sip-smart-pos-theme-migrated", false);
+    const migrateLegacyDefaults = shouldMigrateTheme && !savedLightMode && savedColorTheme === "blue";
     return {
       ...savedSettings,
-      lightMode: readStorage("sip-light-mode", savedSettings.lightMode),
-      colorTheme: readStorage("sip-color-theme", savedSettings.colorTheme ?? "blue"),
+      lightMode: migrateLegacyDefaults ? true : savedLightMode,
+      colorTheme: migrateLegacyDefaults ? "emerald" : savedColorTheme,
       invoiceLayout: savedSettings.invoiceLayout ?? "classic",
       logoUrl: savedSettings.logoUrl ?? null,
       letterheadUrl: savedSettings.letterheadUrl ?? null,
@@ -228,7 +232,7 @@ function App() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("All");
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
   const [expandedMenus, setExpandedMenus] = useState<Set<View>>(() => new Set<View>(["Invoices"]));
   const [toast, setToast] = useState("");
   const [notificationsOpen, setNotificationsOpen] = useState(false);
@@ -257,6 +261,11 @@ function App() {
     if (loadingTimer.current !== null) window.clearTimeout(loadingTimer.current);
   }, []);
 
+  useEffect(() => {
+    if (!readStorage("sip-smart-pos-theme-migrated", false)) {
+      localStorage.setItem("sip-smart-pos-theme-migrated", JSON.stringify(true));
+    }
+  }, []);
   useEffect(() => {
     let active = true;
     apiRequest<Session | null>("/auth/me").then(async (currentSession) => {
@@ -301,7 +310,7 @@ function App() {
     if (mode === "demo") localStorage.setItem("sip-settings", JSON.stringify(settings));
     if (mode === "server") {
       localStorage.setItem("sip-light-mode", JSON.stringify(settings.lightMode));
-      localStorage.setItem("sip-color-theme", JSON.stringify(settings.colorTheme ?? "blue"));
+      localStorage.setItem("sip-color-theme", JSON.stringify(settings.colorTheme ?? "emerald"));
     }
   }, [mode, settings]);
   useEffect(() => { if (mode === "demo") localStorage.setItem("sip-customers", JSON.stringify(customers)); }, [mode, customers]);
@@ -1022,10 +1031,10 @@ function App() {
       ? <InvoiceLoadingScreen message={workspaceLoading ? "Loading your business…" : "Connecting to your workspace…"} />
       : mode === "auth" || mode === "unavailable"
         ? <AuthPage onAuthenticated={activateSession} notice={mode === "unavailable" ? authNotice : undefined} />
-        : <div className={`app-shell color-theme-${settings.colorTheme ?? "blue"} ${settings.lightMode ? "light-mode" : ""}`}>
+        : <div className={`app-shell color-theme-${settings.colorTheme ?? "emerald"} ${settings.lightMode ? "light-mode" : ""}`}>
        {loadingMessage && <InvoiceLoadingScreen key={loadingMessage} message={loadingMessage} overlay />}
       {sidebarOpen && <button className="mobile-backdrop" aria-label="Close navigation" onClick={() => setSidebarOpen(false)} />}
-      <aside className={`sidebar ${sidebarOpen ? "sidebar-open" : ""} ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
+      <aside id="workspace-sidebar" className={`sidebar ${sidebarOpen ? "sidebar-open" : ""} ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
         <div className="brand">
           <div className="brand-mark"><span /></div>
           <div className="brand-copy"><strong>SMART INVOICE</strong><span>{mode === "server" ? "ADMIN PANEL" : "LOCAL DEMO"}</span></div>
@@ -1089,7 +1098,7 @@ function App() {
         <header className="topbar">
           <div className="topbar-left">
             <button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setSidebarOpen(true)}><Menu size={20} /></button>
-            <button className="collapse-toggle icon-button" aria-label={sidebarCollapsed ? "Expand navigation" : "Collapse navigation"} onClick={() => setSidebarCollapsed((current) => !current)}><ChevronLeft size={17} /></button>
+            <button className="collapse-toggle icon-button" aria-label={sidebarCollapsed ? "Expand navigation" : "Collapse navigation"} aria-controls="workspace-sidebar" aria-expanded={!sidebarCollapsed} onClick={() => setSidebarCollapsed((current) => !current)}>{sidebarCollapsed ? <Menu size={18} /> : <ChevronLeft size={17} />}</button>
             <div className="breadcrumbs"><span>Workspace</span><ChevronRight size={14} /><strong>{view}</strong></div>
           </div>
           <div className="topbar-right">
@@ -1711,11 +1720,11 @@ function SettingsPage({ settings, serverMode, userEmail, userRole, onChange, onS
           <div className="appearance-theme-grid" role="group" aria-label="Workspace color theme">
             {([
               { id: "blue", label: "Ocean blue", color: "#6385ff", font: "#dce6ff", lightFont: "#203560" },
-              { id: "emerald", label: "Emerald", color: "#10b981", font: "#d7f8e9", lightFont: "#174b37" },
+              { id: "emerald", label: "Smart POS green", color: "#17633a", font: "#d7f8e9", lightFont: "#173f2b" },
               { id: "violet", label: "Violet", color: "#9b7bf5", font: "#eee5ff", lightFont: "#402b70" },
               { id: "rose", label: "Rose", color: "#ec6b91", font: "#ffe3eb", lightFont: "#702b45" },
               { id: "amber", label: "Amber", color: "#e5a83b", font: "#fff1d2", lightFont: "#63451a" },
-            ] as const).map((theme) => <button type="button" key={theme.id} className={`appearance-theme-option ${settings.colorTheme === theme.id ? "appearance-theme-selected" : ""}`} aria-pressed={(settings.colorTheme ?? "blue") === theme.id} onClick={() => onChange({ ...settings, colorTheme: theme.id })}>
+            ] as const).map((theme) => <button type="button" key={theme.id} className={`appearance-theme-option ${settings.colorTheme === theme.id ? "appearance-theme-selected" : ""}`} aria-pressed={(settings.colorTheme ?? "emerald") === theme.id} onClick={() => onChange({ ...settings, colorTheme: theme.id })}>
               <span className="appearance-theme-swatch" style={{ backgroundColor: theme.color }} />
               <span className="appearance-theme-label"><strong>{theme.label}</strong><small style={{ color: settings.lightMode ? theme.lightFont : theme.font }}>Aa · sample text</small></span>
               <span className="appearance-theme-check">{settings.colorTheme === theme.id ? <Check size={15} /> : null}</span>

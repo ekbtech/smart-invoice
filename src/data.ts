@@ -20,8 +20,8 @@ export const initialSettings: AppSettings = {
   address: "Westlands, Nairobi, Kenya",
   currency: "KES",
   taxRateBps: 1600,
-  lightMode: false,
-  colorTheme: "blue",
+  lightMode: true,
+  colorTheme: "emerald",
   invoiceLayout: "classic",
   logoUrl: null,
 };
