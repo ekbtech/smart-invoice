@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { businessUserSchema, calculateExpenseTax, calculateInvoice, createInvoiceSchema, createQuotationSchema, expenseSchema, loginSchema, productSchema, registerSchema, supplierSchema } from "./domain.js";
+import { businessUserSchema, calculateExpenseTax, calculateInvoice, createInvoiceSchema, createQuotationSchema, expenseSchema, loginSchema, productSchema, registerSchema, resetBusinessUserPasswordSchema, supplierSchema } from "./domain.js";
 
 test("login validates email and defaults to a temporary session", () => {
   const credentials = { email: "  OWNER@example.com ", password: "passphrase" };
@@ -23,6 +23,12 @@ test("business admin-created accounts accept a four-character password and norma
   assert.equal(registerSchema.safeParse({
     businessName: "Lumina Studio", fullName: input.fullName, email: input.email, password: input.password,
   }).success, true);
+});
+
+test("business password resets accept only bounded passwords", () => {
+  assert.equal(resetBusinessUserPasswordSchema.parse({ password: "1234" }).password, "1234");
+  assert.equal(resetBusinessUserPasswordSchema.safeParse({ password: "123" }).success, false);
+  assert.equal(resetBusinessUserPasswordSchema.safeParse({ password: "a".repeat(129) }).success, false);
 });
 
 test("invoice calculation uses integer cents and configured VAT", () => {

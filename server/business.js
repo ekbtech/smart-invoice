@@ -4,7 +4,7 @@ import express, { Router } from "express";
 import { z } from "zod";
 import { writeAudit } from "./audit.js";
 import { pool, inTransaction } from "./db.js";
-import { businessUserSchema, calculateExpenseTax, calculateInvoice, createInvoiceSchema, createQuotationSchema, customerSchema, expenseSchema, invoiceDesignConfigSchema, paymentSchema, productSchema, supplierSchema, tenantSettingsSchema } from "./domain.js";
+import { businessUserSchema, calculateExpenseTax, calculateInvoice, createInvoiceSchema, createQuotationSchema, customerSchema, expenseSchema, invoiceDesignConfigSchema, paymentSchema, productSchema, resetBusinessUserPasswordSchema, supplierSchema, tenantSettingsSchema } from "./domain.js";
 import { HttpError } from "./errors.js";
 import { detectInvoicePhotoMimeType, detectLetterheadMimeType, detectLogoMimeType } from "./branding.js";
 import { documentMailer } from "./email.js";
@@ -1923,6 +1923,37 @@ router.post("/users", requireBusinessAdmin, async (request, response) => {
   response.status(201).json({
     data: { id, email: input.email, fullName: input.fullName, role: input.role },
   });
+});
+
+router.post("/users/:id/reset-password", requireBusinessAdmin, async (request, response) => {
+  const userId = routeId(request.params.id);
+  const { password } = resetBusinessUserPasswordSchema.parse(request.body);
+  if (userId === request.auth.userId) throw new HttpError(409, "CANNOT_RESET_OWN_PASSWORD", "Use account security to change your own password.");
+  const passwordHash = await bcrypt.hash(password, 12);
+  await inTransaction(async (connection) => {
+    const [members] = await connection.execute(
+      `SELECT role, active FROM memberships
+       WHERE tenant_id = ? AND user_id = ? FOR UPDATE`,
+      [request.tenant.id, userId],
+    );
+    if (!members.length || !members[0].active) throw new HttpError(404, "MEMBERSHIP_NOT_FOUND", "Business member not found.");
+    if (members[0].role === "owner") throw new HttpError(409, "OWNER_PASSWORD_RESET_BLOCKED", "Use platform-level recovery procedures for the business owner.");
+    await connection.execute(
+      "UPDATE users SET password_hash = ?, mfa_enabled = FALSE, mfa_secret_enc = NULL WHERE id = ?",
+      [passwordHash, userId],
+    );
+    await connection.execute("DELETE FROM mfa_recovery_codes WHERE user_id = ?", [userId]);
+    await connection.execute("DELETE FROM mfa_challenges WHERE user_id = ?", [userId]);
+    await connection.execute("DELETE FROM sessions WHERE user_id = ?", [userId]);
+    await writeAudit(connection, {
+      tenantId: request.tenant.id,
+      userId: request.auth.userId,
+      action: "membership.password_reset",
+      entityType: "membership",
+      entityId: userId,
+    });
+  });
+  response.status(204).end();
 });
 
 router.delete("/users/:id", requirePermission("users:manage"), async (request, response) => {

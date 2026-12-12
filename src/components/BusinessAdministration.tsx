@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Building2, UserMinus, Users } from "lucide-react";
+import { Building2, KeyRound, UserMinus, Users } from "lucide-react";
 import { apiRequest } from "../lib/api";
 
 type Branch = { id: string; name: string; address: string | null; phone: string | null; isDefault: boolean };
@@ -116,6 +116,35 @@ export default function BusinessAdministration({ businessRole }: { businessRole:
     }
   }
 
+  async function resetMemberPassword(member: Member) {
+    const password = window.prompt(`Enter a new temporary password for ${member.fullName}. It must be at least 4 characters.`);
+    if (password === null) return;
+    if (password.length < 4) {
+      setTeamError("The temporary password must be at least 4 characters.");
+      return;
+    }
+    const confirmation = window.prompt("Confirm the temporary password.");
+    if (confirmation !== password) {
+      setTeamError("The passwords did not match.");
+      return;
+    }
+    if (!window.confirm(`Reset ${member.fullName}'s password and sign out all of their sessions?`)) return;
+    setBusy(true);
+    setTeamError("");
+    setNotice("");
+    try {
+      await apiRequest(`/users/${member.id}/reset-password`, {
+        method: "POST",
+        body: JSON.stringify({ password }),
+      });
+      setNotice(`${member.fullName}'s password was reset and MFA was disabled for re-setup.`);
+    } catch (cause) {
+      setTeamError(cause instanceof Error ? cause.message : "Could not reset this member's password.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <section className="panel settings-section" id="business-administration">
       <div className="panel-heading"><div><h2>Branches and team</h2><p>Manage your business locations and people with access.</p></div></div>
@@ -142,7 +171,12 @@ export default function BusinessAdministration({ businessRole }: { businessRole:
             <ul className="admin-list">
               {members.map((member) => <li key={member.id}>
                 <span><strong>{member.fullName}</strong><small>{member.email} · {member.role.replaceAll("_", " ")}</small></span>
-                {member.role !== "owner" && <button className="icon-button admin-remove" aria-label={`Remove ${member.fullName}`} title="Remove from business" disabled={busy} onClick={() => void removeMember(member)}><UserMinus size={15} /></button>}
+                {member.role !== "owner" && (
+                  <span className="admin-member-actions">
+                    <button className="icon-button" aria-label={`Reset password for ${member.fullName}`} title="Reset password" disabled={busy} onClick={() => void resetMemberPassword(member)}><KeyRound size={15} /></button>
+                    <button className="icon-button admin-remove" aria-label={`Remove ${member.fullName}`} title="Remove from business" disabled={busy} onClick={() => void removeMember(member)}><UserMinus size={15} /></button>
+                  </span>
+                )}
               </li>)}
               {!members.length && !teamError && <li><span><small>No team members found.</small></span></li>}
             </ul>

@@ -485,6 +485,7 @@ button:disabled { opacity: .46; cursor: not-allowed !important; }
 .admin-form { display: flex; flex-direction: column; align-items: flex-start; gap: 9px; }
 .admin-form .field { width: 100%; }
 .admin-form .button { min-height: 31px; }
+.admin-member-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 2px; }
 .admin-remove { flex: 0 0 auto; color: #fb8798; }
 .admin-message { color: #8b98ad; font-size: 10px; }
 .recurring-form, .recurring-list { margin-bottom: 13px; padding: 17px 18px; }
