@@ -93,9 +93,11 @@ The reset asks you to type the configured database name and securely prompts for
 
 ## Not yet production-complete
 
-Email verification, password recovery, M-Pesa and KRA eTIMS integrations are intentionally deferred. Subscription administration currently changes plan/status manually; no checkout or subscription payment provider is connected. Comprehensive database-backed integration/tenant-isolation testing remains unfinished. Recurring invoices are issued by the API worker but are not emailed.
+M-Pesa and KRA eTIMS integrations are intentionally deferred. Subscription administration currently changes plan/status manually; no checkout or subscription payment provider is connected. Comprehensive database-backed integration/tenant-isolation testing remains unfinished. Recurring invoices are issued by the API worker but are not emailed.
 
-To enable invoice and quotation emails, configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, and (when required by the provider) both `SMTP_USER` and `SMTP_PASSWORD` in the API environment. Optionally set `SMTP_FROM_EMAIL` and `SMTP_FROM_NAME`; otherwise, the business email is used as the sender address. Keep SMTP credentials out of source control and use the provider's recommended TLS settings.
+To enable invoice, quotation, and password recovery emails, configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, and (when required by the provider) both `SMTP_USER` and `SMTP_PASSWORD` in the API environment. Set `SMTP_FROM_EMAIL` or use the authenticated `SMTP_USER` as the sender. Optionally set `SMTP_FROM_NAME`; for invoice and quotation emails the business email is used if no sender address is set. Keep SMTP credentials out of source control and use the provider's recommended TLS settings.
+
+Password recovery links expire after 30 minutes and can be used once. Completing recovery verifies ownership of the account email, changes the password, signs out all active sessions, and invalidates outstanding MFA sign-in challenges. SMTP must be configured for recovery; otherwise, the API reports that recovery email is unavailable and users can contact their business administrator for assistance.
 
 ## Windows desktop application
 
@@ -130,7 +132,7 @@ npm run db:restore -- --file .\backups\smart-invoice-2026-01-31.sipbackup --conf
 
 Replace `smart_invoice_pro` with the exact `DB_NAME` configured in `.env`. Restore refuses a database containing business data, authenticates the complete encrypted file before changing the database, and rolls back on errors. It restores database rows only; any externally stored files must be backed up separately.
 
-The numbered MySQL migrations through `012_optional_document_customers.sql` define the current schema. Invoice and quotation recipients may be selected from the customer list, entered manually, or left blank; recipient details are saved to the customer list only when explicitly requested. The API health check and targeted database-backed workflows have passed; this is not a comprehensive integration suite. Do not use this build for live financial data until the remaining gaps are addressed and the deployment is independently reviewed.
+The numbered MySQL migrations define the current schema, including the account password-recovery token table. Invoice and quotation recipients may be selected from the customer list, entered manually, or left blank; recipient details are saved to the customer list only when explicitly requested. The API health check and targeted database-backed workflows have passed; this is not a comprehensive integration suite. Do not use this build for live financial data until the remaining gaps are addressed and the deployment is independently reviewed.
 
 Run the current automated tests and frontend production build with:
 

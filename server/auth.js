@@ -5,7 +5,8 @@ import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
 import { config } from "./config.js";
 import { pool, inTransaction } from "./db.js";
-import { loginSchema } from "./domain.js";
+import { loginSchema, resetBusinessUserPasswordSchema } from "./domain.js";
+import { authMailer } from "./email.js";
 import { HttpError } from "./errors.js";
 import { createTotpSecret, createTotpUri, decryptMfaSecret, encryptMfaSecret, verifyTotp } from "./mfa.js";
 
@@ -23,6 +24,13 @@ const mfaAttempts = rateLimit({
   standardHeaders: "draft-8",
   legacyHeaders: false,
   message: { error: { code: "MFA_RATE_LIMIT", message: "Too many verification attempts. Try again later." } },
+});
+const passwordResetAttempts = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: { error: { code: "PASSWORD_RESET_RATE_LIMIT", message: "Too many password recovery requests. Try again later." } },
 });
 const tenantSelectionSchema = z.object({ tenantId: z.string().uuid() });
 const businessSchema = z.object({
@@ -98,6 +106,80 @@ async function getMemberships(userId) {
 
 router.post("/register", (_request, _response, next) => {
   next(new HttpError(403, "ADMIN_ACCOUNT_CREATION_ONLY", "Self-registration is disabled. Ask the platform administrator to create your account."));
+});
+
+router.post("/password-reset/request", passwordResetAttempts, async (request, response) => {
+  if (!authMailer.configured) {
+    throw new HttpError(503, "PASSWORD_RESET_EMAIL_UNAVAILABLE", "Password recovery email is not configured. Contact your business administrator.");
+  }
+  const { email } = z.object({
+    email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
+  }).parse(request.body);
+  const [rows] = await pool.execute(
+    `SELECT id, email, full_name
+     FROM users WHERE email = ? AND disabled_at IS NULL LIMIT 1`,
+    [email],
+  );
+  const user = rows[0];
+  if (user) {
+    const token = randomBytes(32).toString("base64url");
+    await inTransaction(async (connection) => {
+      await connection.execute(
+        `UPDATE password_reset_tokens SET consumed_at = UTC_TIMESTAMP(3)
+         WHERE user_id = ? AND consumed_at IS NULL`,
+        [user.id],
+      );
+      await connection.execute(
+        `INSERT INTO password_reset_tokens (id, user_id, token_hash, expires_at)
+         VALUES (?, ?, ?, DATE_ADD(UTC_TIMESTAMP(3), INTERVAL 30 MINUTE))`,
+        [randomUUID(), user.id, hashToken(token)],
+      );
+    });
+    const resetUrl = new URL("/", config.appOrigin);
+    resetUrl.searchParams.set("passwordResetToken", token);
+    try {
+      await authMailer.sendPasswordReset({ to: user.email, fullName: user.full_name, resetUrl: resetUrl.toString() });
+    } catch (error) {
+      console.error("Password reset email delivery failed:", error);
+      throw new HttpError(503, "PASSWORD_RESET_DELIVERY_FAILED", "We could not send the recovery email. Please try again later.");
+    }
+  }
+  response.status(202).json({ data: { accepted: true } });
+});
+
+router.post("/password-reset/confirm", passwordResetAttempts, async (request, response) => {
+  const { token, password } = z.object({
+    token: z.string().regex(/^[A-Za-z0-9_-]{40,60}$/),
+    ...resetBusinessUserPasswordSchema.shape,
+  }).parse(request.body);
+  const passwordHash = await bcrypt.hash(password, 12);
+  await inTransaction(async (connection) => {
+    const [rows] = await connection.execute(
+      `SELECT id, user_id FROM password_reset_tokens
+       WHERE token_hash = ? AND expires_at > UTC_TIMESTAMP(3) AND consumed_at IS NULL
+       FOR UPDATE`,
+      [hashToken(token)],
+    );
+    const reset = rows[0];
+    if (!reset) throw new HttpError(400, "PASSWORD_RESET_TOKEN_INVALID", "This password reset link is invalid or has expired.");
+    const [users] = await connection.execute(
+      "SELECT id FROM users WHERE id = ? AND disabled_at IS NULL FOR UPDATE",
+      [reset.user_id],
+    );
+    if (!users.length) throw new HttpError(400, "PASSWORD_RESET_TOKEN_INVALID", "This password reset link is invalid or has expired.");
+    await connection.execute(
+      `UPDATE users SET password_hash = ?, email_verified_at = COALESCE(email_verified_at, UTC_TIMESTAMP(3))
+       WHERE id = ?`,
+      [passwordHash, reset.user_id],
+    );
+    await connection.execute(
+      "UPDATE password_reset_tokens SET consumed_at = UTC_TIMESTAMP(3) WHERE user_id = ? AND consumed_at IS NULL",
+      [reset.user_id],
+    );
+    await connection.execute("DELETE FROM sessions WHERE user_id = ?", [reset.user_id]);
+    await connection.execute("DELETE FROM mfa_challenges WHERE user_id = ?", [reset.user_id]);
+  });
+  response.json({ data: { reset: true } });
 });
 
 router.post("/login", loginAttempts, async (request, response) => {
