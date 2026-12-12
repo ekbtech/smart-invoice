@@ -79,6 +79,7 @@ The reset asks you to type the configured database name and securely prompts for
 - Delivery notes created after an invoice is issued, with delivered quantities, recipient and address, delivery date, notes, and printable signature fields.
 - Settings screens for branches and team access review/removal. Only the workspace Admin role can create non-admin user accounts within that business; platform-wide administration is separately allowlisted.
 - Business administrators can reset team-member passwords, revoke their active sessions, and require MFA to be set up again.
+- The Settings menu groups business preferences, team management, security and audit, integrations, and subscription plan screens under one submenu.
 - Recurring invoice schedules with weekly/monthly/quarterly/yearly dates, pause/resume, safe monthly date anchoring, and a MySQL-locking background worker that issues due invoices and records audit/notification entries.
 - Server-generated invoice, quotation, payment receipt, and delivery-note PDFs, with tenant-scoped download routes; downloadable invoice, payment, outstanding-balance, and tax-summary CSV exports.
 - Issued invoices and quotations can be emailed with their generated PDF attached after SMTP is configured. Recipient emails are optional for saving documents but required when sending.
