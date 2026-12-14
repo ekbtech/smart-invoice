@@ -77,7 +77,16 @@ export default function RecurringInvoicesPage({
       quantity: Number(line.quantity),
       unitPriceCents: Math.round(Number(line.unitPrice) * 100),
     }));
-    if (!customerId || items.some((item) => !item.description || !Number.isFinite(item.quantity) || item.quantity <= 0 || !Number.isSafeInteger(item.unitPriceCents))) {
+    const paymentTerms = Number(dueInDays);
+    if (!customerId || !nextRunAt || items.some((item) =>
+      !item.description
+      || !Number.isFinite(item.quantity)
+      || item.quantity <= 0
+      || item.quantity > 1_000_000
+      || !Number.isSafeInteger(item.unitPriceCents)
+      || item.unitPriceCents < 0
+    ) || !Number.isInteger(paymentTerms) || paymentTerms < 0 || paymentTerms > 365
+      || (endDate && endDate < nextRunAt)) {
       setError("Choose a customer and enter valid invoice items.");
       return;
     }
