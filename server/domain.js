@@ -72,7 +72,7 @@ export function calculateExpenseTax(subtotalCents, taxRateBps) {
   return Number((BigInt(subtotalCents) * BigInt(taxRateBps) + 5000n) / 10000n);
 }
 
-const invoiceItemSchema = z.object({
+export const invoiceItemSchema = z.object({
   productId: z.string().uuid().nullable().optional(),
   description: z.string().trim().min(1).max(500),
   quantity: z.number().finite().positive().max(1_000_000).refine((quantity) => Number.isInteger(quantity * 1000), "Quantity supports up to 3 decimal places."),
@@ -141,6 +141,29 @@ export const createInvoiceSchema = createInvoiceBaseSchema.superRefine((input, c
       context.addIssue({ code: z.ZodIssueCode.custom, path: ["items", index], message: "Issued invoices require complete, valid line items." });
     }
   });
+});
+
+export const recurringInvoiceSchema = z.object({
+  customerId: z.string().uuid(),
+  frequency: z.enum(["weekly", "monthly", "quarterly", "yearly"]),
+  nextRunAt: z.string().date(),
+  endDate: z.string().date().nullable().optional(),
+  invoice: createInvoiceBaseSchema.omit({
+    customerId: true,
+    issueDate: true,
+    issueNow: true,
+  }).extend({
+    items: z.array(invoiceItemSchema).min(1).max(100),
+    dueInDays: z.number().int().min(0).max(365).optional().default(14),
+  }),
+}).superRefine((value, context) => {
+  if (value.endDate && value.endDate < value.nextRunAt) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["endDate"],
+      message: "The end date must be on or after the first scheduled date.",
+    });
+  }
 });
 
 export const createQuotationSchema = createInvoiceBaseSchema.extend({

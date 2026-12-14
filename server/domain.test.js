@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { businessUserSchema, calculateExpenseTax, calculateInvoice, createInvoiceSchema, createQuotationSchema, expenseSchema, loginSchema, productSchema, registerSchema, resetBusinessUserPasswordSchema, supplierSchema } from "./domain.js";
+import { businessUserSchema, calculateExpenseTax, calculateInvoice, createInvoiceSchema, createQuotationSchema, expenseSchema, loginSchema, productSchema, recurringInvoiceSchema, registerSchema, resetBusinessUserPasswordSchema, supplierSchema } from "./domain.js";
 
 test("login validates email and defaults to a temporary session", () => {
   const credentials = { email: "  OWNER@example.com ", password: "passphrase" };
@@ -79,6 +79,31 @@ test("drafts can be saved before line items are complete, but issued invoices ca
   assert.equal(createQuotationSchema.safeParse({
     expiryDate: "2026-12-20",
     items: [{ description: "", quantity: 0, unitPriceCents: 0 }],
+  }).success, false);
+});
+
+test("recurring schedules require complete items and valid date ranges", () => {
+  const schedule = {
+    customerId: "8a50a9bd-b2c8-4ed8-891f-4644ec94e703",
+    frequency: "monthly",
+    nextRunAt: "2026-12-20",
+    endDate: "2027-12-20",
+    invoice: {
+      dueDate: "2027-01-03",
+      dueInDays: 14,
+      currency: "KES",
+      taxRateBps: 1600,
+      items: [{ description: "Monthly service", quantity: 1, unitPriceCents: 5000 }],
+    },
+  };
+  assert.equal(recurringInvoiceSchema.safeParse(schedule).success, true);
+  assert.equal(recurringInvoiceSchema.safeParse({
+    ...schedule,
+    endDate: "2026-12-01",
+  }).success, false);
+  assert.equal(recurringInvoiceSchema.safeParse({
+    ...schedule,
+    invoice: { ...schedule.invoice, items: [{ description: "", quantity: 0, unitPriceCents: 0 }] },
   }).success, false);
 });
 

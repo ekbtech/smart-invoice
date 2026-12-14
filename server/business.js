@@ -4,7 +4,7 @@ import express, { Router } from "express";
 import { z } from "zod";
 import { writeAudit } from "./audit.js";
 import { pool, inTransaction } from "./db.js";
-import { businessUserSchema, calculateExpenseTax, calculateInvoice, createInvoiceSchema, createQuotationSchema, customerSchema, expenseSchema, invoiceDesignConfigSchema, paymentSchema, productSchema, resetBusinessUserPasswordSchema, supplierSchema, tenantSettingsSchema } from "./domain.js";
+import { businessUserSchema, calculateExpenseTax, calculateInvoice, createInvoiceSchema, createQuotationSchema, customerSchema, expenseSchema, invoiceDesignConfigSchema, paymentSchema, productSchema, recurringInvoiceSchema, resetBusinessUserPasswordSchema, supplierSchema, tenantSettingsSchema } from "./domain.js";
 import { HttpError } from "./errors.js";
 import { detectInvoicePhotoMimeType, detectLetterheadMimeType, detectLogoMimeType } from "./branding.js";
 import { documentMailer } from "./email.js";
@@ -1816,20 +1816,7 @@ router.get("/recurring-invoices", requirePermission("invoices:read"), async (req
 });
 
 router.post("/recurring-invoices", requirePermission("invoices:write"), requirePlanFeature("recurringInvoices"), async (request, response) => {
-  const recurringSchema = z.object({
-    customerId: z.string().uuid(),
-    frequency: z.enum(["weekly", "monthly", "quarterly", "yearly"]),
-    nextRunAt: z.string().date(),
-    endDate: z.string().date().nullable().optional(),
-    invoice: createInvoiceSchema.omit({ customerId: true, issueDate: true, issueNow: true }).extend({
-      dueInDays: z.number().int().min(0).max(365).optional().default(14),
-    }),
-  }).superRefine((value, context) => {
-    if (value.endDate && value.endDate < value.nextRunAt) {
-      context.addIssue({ code: "custom", path: ["endDate"], message: "The end date must be on or after the first scheduled date." });
-    }
-  });
-  const input = recurringSchema.parse(request.body);
+  const input = recurringInvoiceSchema.parse(request.body);
   const recurring = await inTransaction(async (connection) => {
     const [customers] = await connection.execute(
       "SELECT id FROM customers WHERE tenant_id = ? AND id = ? AND archived_at IS NULL FOR UPDATE",
