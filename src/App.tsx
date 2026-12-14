@@ -1130,7 +1130,9 @@ function App() {
             {activeSubmenu.filter((child) => {
               if (activeSubmenuOwner.label !== "Settings") return true;
               if (child.view === "Security & Audit Logs" && !["owner", "admin", "finance_manager", "accountant", "auditor"].includes(userRole)) return false;
-              return mode === "server" || ["Settings", "Subscription plan"].includes(child.view);
+              if (child.view === "Adjustments" || child.view === "Subscription plan") return mode === "server";
+              if (child.view === "Staff & User Management" || child.view === "Integrations") return mode === "server";
+              return mode === "server" || ["Settings", "Payments", "Record Payment", "All Payments", "Outstanding Payments", "Payment Methods"].includes(child.view);
             }).map((child) => {
               const active = view === child.view
                 || child.view === "All Invoices" && view === "Invoices"
