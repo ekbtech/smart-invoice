@@ -43,7 +43,6 @@ const navigation: { label: View; icon: typeof LayoutDashboard; section: "main" |
   { label: "Invoice Designer", icon: Palette, section: "main" },
   { label: "Customers", icon: Users, section: "manage" },
   { label: "Products", icon: Package, section: "manage" },
-  { label: "Payments", icon: CreditCard, section: "manage" },
   { label: "Expenses", icon: Receipt, section: "manage" },
   { label: "Suppliers", icon: Truck, section: "manage" },
   { label: "Reports", icon: FileBarChart, section: "manage" },
@@ -59,10 +58,8 @@ const quickNavigation: { label: string; view: View }[] = [
   { label: "Invoice Management", view: "Invoices" },
   { label: "Customers", view: "Customers" },
   { label: "Products", view: "Products" },
-  { label: "Payments", view: "Payments" },
   { label: "Quotations", view: "Quotations" },
   { label: "Proformas", view: "Proformas" },
-  { label: "Adjustments", view: "Adjustments" },
   { label: "Recurring", view: "Recurring" },
   { label: "Reports & Analytics", view: "Reports" },
   { label: "Settings", view: "Settings" },
@@ -93,19 +90,18 @@ const submenuNavigation: Partial<Record<View, { label: string; view: View; icon:
     { label: "Categories", view: "Categories", icon: LayoutDashboard },
     { label: "Units of Measure", view: "Units of Measure", icon: Settings },
   ],
-  Payments: [
-    { label: "Record Payment", view: "Record Payment", icon: Plus },
-    { label: "All Payments", view: "All Payments", icon: CreditCard },
-    { label: "Payment History", view: "Payments", icon: CreditCard },
-    { label: "Outstanding Payments", view: "Outstanding Payments", icon: WalletCards },
-    { label: "Payment Methods", view: "Payment Methods", icon: Settings },
-  ],
   Settings: [
     { label: "Business Settings", view: "Settings", icon: Settings },
     { label: "Staff & User Management", view: "Staff & User Management", icon: Users },
     { label: "Security & Audit Logs", view: "Security & Audit Logs", icon: ShieldCheck },
     { label: "Integrations", view: "Integrations", icon: Plug },
     { label: "Subscription Plan", view: "Subscription plan", icon: CreditCard },
+    { label: "Payments", view: "Payments", icon: CreditCard },
+    { label: "Record Payment", view: "Record Payment", icon: Plus },
+    { label: "All Payments", view: "All Payments", icon: CreditCard },
+    { label: "Outstanding Payments", view: "Outstanding Payments", icon: WalletCards },
+    { label: "Payment Methods", view: "Payment Methods", icon: Settings },
+    { label: "Adjustments", view: "Adjustments", icon: FileBarChart },
   ],
 };
 
@@ -1050,14 +1046,16 @@ function App() {
         </button>
         <nav className="sidebar-nav" aria-label="Main navigation">
           {navigation.filter((item) => item.label !== "Platform admin" || isPlatformAdmin)
-            .filter((item) => mode === "server" || ["Dashboard", "Invoices", "Invoice Designer", "Customers", "Products", "Payments", "Reports", "Settings", "Smart tools"].includes(item.label))
+            .filter((item) => mode === "server" || ["Dashboard", "Invoices", "Invoice Designer", "Customers", "Products", "Reports", "Settings", "Smart tools"].includes(item.label))
             .filter((item) => !["Expenses", "Suppliers"].includes(item.label) || ["owner", "admin", "finance_manager", "accountant", "auditor"].includes(userRole))
             .filter((item) => item.label !== "Tax management" || mode !== "server" || ["owner", "admin", "finance_manager", "accountant", "sales_officer", "auditor"].includes(userRole))
             .map((item) => {
               const children = submenuNavigation[item.label]?.filter((child) => {
                 if (item.label !== "Settings") return true;
                 if (child.view === "Security & Audit Logs" && !["owner", "admin", "finance_manager", "accountant", "auditor"].includes(userRole)) return false;
-                return mode === "server" || ["Settings", "Subscription plan"].includes(child.view);
+                if (child.view === "Adjustments" || child.view === "Subscription plan") return mode === "server";
+                if (child.view === "Staff & User Management" || child.view === "Integrations") return mode === "server";
+                return mode === "server" || ["Settings", "Payments", "Record Payment", "All Payments", "Outstanding Payments", "Payment Methods"].includes(child.view);
               });
               const expanded = expandedMenus.has(item.label);
               const submenuId = `nav-submenu-${item.label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
@@ -1069,7 +1067,7 @@ function App() {
                   "Tax management": "Tax Management",
                   "Smart tools": "AI Smart Tools",
                   Settings: "Settings",
-                } as Partial<Record<View, string>>)[item.label] }} active={expanded || view === item.label || Boolean(children?.some((child) => child.view === view)) || (item.label === "Invoices" && ["Proformas", "Quotations", "Recurring", "Adjustments"].includes(view)) || (item.label === "Invoice Designer" && dialog === "invoice")} hasChildren={Boolean(children)} submenuId={submenuId} expanded={expanded} onClick={() => {
+                } as Partial<Record<View, string>>)[item.label] }} active={expanded || view === item.label || Boolean(children?.some((child) => child.view === view)) || (item.label === "Invoices" && ["Proformas", "Quotations", "Recurring"].includes(view)) || (item.label === "Invoice Designer" && dialog === "invoice")} hasChildren={Boolean(children)} submenuId={submenuId} expanded={expanded} onClick={() => {
                   if (children) {
                     setExpandedMenus((current) => {
                       const next = new Set(current);
@@ -1122,8 +1120,8 @@ function App() {
 
         <nav className="top-navigation" aria-label="Quick navigation">
           <div className="top-navigation-links">
-            {quickNavigation.filter((item) => mode === "server" || ["Dashboard", "Invoice Management", "Customers", "Products", "Payments", "Quotations", "Reports & Analytics", "Settings"].includes(item.label))
-              .map((item) => <button key={item.view} className={`top-navigation-link ${view === item.view || (item.view === "Invoices" && ["Create Invoice", "All Invoices", "Draft Invoices", "Sent Invoices", "Paid Invoices", "Unpaid Invoices", "Overdue Invoices", "Cancelled Invoices", "Proformas", "Quotations", "Recurring", "Adjustments"].includes(view)) || (item.view === "Customers" && ["Add Customer", "Edit Customer", "Customer Statements", "Customer Transactions"].includes(view)) || (item.view === "Products" && ["Add Product", "Add Service", "Services", "Categories", "Units of Measure"].includes(view)) || (item.view === "Payments" && ["Record Payment", "All Payments", "Outstanding Payments", "Payment Methods"].includes(view)) || (item.view === "Settings" && ["Staff & User Management", "Security & Audit Logs", "Integrations", "Subscription plan"].includes(view)) ? "top-navigation-link-active" : ""}`} onClick={() => navigate(item.view)}>{item.label}</button>)}
+            {quickNavigation.filter((item) => mode === "server" || ["Dashboard", "Invoice Management", "Customers", "Products", "Quotations", "Reports & Analytics", "Settings"].includes(item.label))
+              .map((item) => <button key={item.view} className={`top-navigation-link ${view === item.view || (item.view === "Invoices" && ["Create Invoice", "All Invoices", "Draft Invoices", "Sent Invoices", "Paid Invoices", "Unpaid Invoices", "Overdue Invoices", "Cancelled Invoices", "Proformas", "Quotations", "Recurring"].includes(view)) || (item.view === "Customers" && ["Add Customer", "Edit Customer", "Customer Statements", "Customer Transactions"].includes(view)) || (item.view === "Products" && ["Add Product", "Add Service", "Services", "Categories", "Units of Measure"].includes(view)) || (item.view === "Settings" && ["Staff & User Management", "Security & Audit Logs", "Integrations", "Subscription plan", "Payments", "All Payments", "Record Payment", "Outstanding Payments", "Payment Methods", "Adjustments"].includes(view)) ? "top-navigation-link-active" : ""}`} onClick={() => navigate(item.view)}>{item.label}</button>)}
             {isPlatformAdmin && <button className={`top-navigation-link ${view === "Platform admin" ? "top-navigation-link-active" : ""}`} onClick={() => navigate("Platform admin")}>Platform admin</button>}
           </div>
         </nav>
