@@ -21,6 +21,7 @@ import InvoiceTemplates from "./components/InvoiceTemplates";
 import Modal from "./components/Modal";
 import NotificationCenter from "./components/NotificationCenter";
 import PlatformAdminPage from "./components/PlatformAdminPage";
+import PublicSite, { type PublicPage } from "./components/PublicSite";
 import PaymentDialog from "./components/PaymentDialog";
 import ProformasPage from "./components/ProformasPage";
 import QuotationDialog from "./components/QuotationDialog";
@@ -36,6 +37,50 @@ import { formatDate, formatMoney, getInvoiceNumber, getInvoiceStatus, makeId, re
 type Dialog = "invoice" | "customer" | "product" | "service" | "payment" | "detail" | "delivery-note" | "quotation" | "workspace" | "add-business" | null;
 type StatusFilter = "All" | InvoiceStatus;
 type AppMode = "checking" | "auth" | "demo" | "server" | "unavailable";
+
+const publicPages: Record<string, PublicPage> = {
+  "/": "home",
+  "/about": "about",
+  "/features": "features",
+  "/pricing": "pricing",
+  "/contact": "contact",
+  "/terms": "terms",
+  "/privacy": "privacy",
+};
+
+const protectedViews: Record<string, View> = {
+  "/dashboard": "Dashboard",
+  "/dashboard/invoices": "Invoices",
+  "/dashboard/quotations": "Quotations",
+  "/dashboard/customers": "Customers",
+  "/dashboard/products": "Products",
+  "/dashboard/inventory": "Products",
+  "/dashboard/expenses": "Expenses",
+  "/dashboard/payments": "Payments",
+  "/dashboard/reports": "Reports",
+  "/dashboard/settings": "Settings",
+};
+
+function dashboardPathForView(view: View) {
+  if (view === "Dashboard") return "/dashboard";
+  if (["Invoices", "Create Invoice", "All Invoices", "Draft Invoices", "Sent Invoices", "Paid Invoices", "Unpaid Invoices", "Overdue Invoices", "Cancelled Invoices"].includes(view)) return "/dashboard/invoices";
+  if (["Quotations", "Proformas", "Recurring", "Adjustments"].includes(view)) return "/dashboard/quotations";
+  if (["Customers", "Add Customer", "Edit Customer", "Customer Statements", "Customer Transactions"].includes(view)) return "/dashboard/customers";
+  if (["Products", "Add Product", "Services", "Add Service", "Categories", "Units of Measure"].includes(view)) return "/dashboard/products";
+  if (view === "Expenses" || view === "Suppliers") return "/dashboard/expenses";
+  if (["Payments", "All Payments", "Record Payment", "Outstanding Payments", "Payment Methods"].includes(view)) return "/dashboard/payments";
+  if (["Reports", "Tax management"].includes(view)) return "/dashboard/reports";
+  if (["Settings", "Staff & User Management", "Security & Audit Logs", "Integrations", "Subscription plan"].includes(view)) return "/dashboard/settings";
+  return "/dashboard";
+}
+
+function authPageForPath(path: string, search: string): "login" | "register" | "forgot" | "verify" | null {
+  if (path === "/login") return "login";
+  if (path === "/register") return "register";
+  if (path === "/forgot-password" || (path === "/" && new URLSearchParams(search).has("passwordResetToken"))) return "forgot";
+  if (path === "/verify-email") return "verify";
+  return null;
+}
 
 const navigation: { label: View; icon: typeof LayoutDashboard; section: "main" | "manage" | "tools" }[] = [
   { label: "Dashboard", icon: LayoutDashboard, section: "main" },
@@ -190,6 +235,7 @@ function formatCompactCurrencyTotals(entries: { amountCents: number; currency: s
 
 function App() {
   const [mode, setMode] = useState<AppMode>("checking");
+  const [path, setPath] = useState(window.location.pathname);
   const [session, setSession] = useState<Session | null>(null);
   const [isPlatformAdmin, setIsPlatformAdmin] = useState(false);
   const [authNotice, setAuthNotice] = useState("");
@@ -221,7 +267,7 @@ function App() {
   const [invoices, setInvoices] = useState<Invoice[]>(() => readStorage("sip-invoices", initialInvoices));
   const [payments, setPayments] = useState<Payment[]>(() => readStorage("sip-payments", initialPayments));
   const [quotations, setQuotations] = useState<Quotation[]>(() => readStorage("sip-quotations", []));
-  const [view, setView] = useState<View>("Dashboard");
+  const [view, setView] = useState<View>(() => protectedViews[window.location.pathname] ?? "Dashboard");
   const [dialog, setDialog] = useState<Dialog>(null);
   const [productToEdit, setProductToEdit] = useState<Product | null>(null);
   const [customerToEdit, setCustomerToEdit] = useState<Customer | null>(null);
@@ -235,6 +281,42 @@ function App() {
   const [expandedMenus, setExpandedMenus] = useState<Set<View>>(() => new Set<View>(["Invoices"]));
   const [toast, setToast] = useState("");
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+
+  function navigatePath(nextPath: string, replace = false) {
+    if (window.location.pathname !== nextPath) {
+      if (replace) window.history.replaceState(null, "", nextPath);
+      else window.history.pushState(null, "", nextPath);
+    }
+    setPath(nextPath);
+    setSidebarOpen(false);
+  }
+
+  useEffect(() => {
+    const handlePopState = () => {
+      const nextPath = window.location.pathname;
+      setPath(nextPath);
+      const nextView = protectedViews[nextPath];
+      if (nextView) setView(nextView);
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, []);
+
+  useEffect(() => {
+    const nextView = protectedViews[path];
+    if (nextView) setView(nextView);
+    if ((mode === "auth" || mode === "unavailable") && path.startsWith("/dashboard")) {
+      navigatePath("/login", true);
+    } else if (mode === "server" && !path.startsWith("/dashboard")) {
+      navigatePath("/dashboard", true);
+    }
+  }, [mode, path]);
+
+  useEffect(() => {
+    if (mode !== "server" || !path.startsWith("/dashboard")) return;
+    const targetPath = dashboardPathForView(view);
+    if (targetPath !== path) navigatePath(targetPath, true);
+  }, [mode, view]);
 
   function showInvoiceLoading(message: string, duration: number | null = 550) {
     if (loadingTimer.current !== null) {
@@ -383,6 +465,7 @@ function App() {
       setQuotations(workspace.quotations);
       setMode("server");
       setView("Dashboard");
+      navigatePath("/dashboard", true);
       setDialog(null);
       setAuthNotice("");
     } finally {
@@ -415,6 +498,7 @@ function App() {
       setPayments([]);
       setQuotations([]);
       setView("Dashboard");
+      navigatePath("/", true);
     } catch (error) {
       showToast(error instanceof Error ? error.message : "Could not sign out.");
     }
@@ -1024,12 +1108,19 @@ function App() {
     submenuNavigation[item.label]?.some((child) => child.view === view) || item.label === view && submenuNavigation[item.label],
   );
   const activeSubmenu = activeSubmenuOwner ? submenuNavigation[activeSubmenuOwner.label] : undefined;
+  const isProtectedPath = path.startsWith("/dashboard");
+  const publicPage = publicPages[path] ?? "home";
+  const authPage = authPageForPath(path, window.location.search);
 
   return (
-    mode === "checking" || workspaceLoading
+    workspaceLoading
+      || (mode === "checking" && isProtectedPath)
+      || (mode === "server" && !isProtectedPath)
       ? <InvoiceLoadingScreen message={workspaceLoading ? "Loading your business…" : "Connecting to your workspace…"} />
-      : mode === "auth" || mode === "unavailable"
-        ? <AuthPage onAuthenticated={activateSession} notice={mode === "unavailable" ? authNotice : undefined} />
+      : authPage && (mode === "checking" || mode === "auth" || mode === "unavailable")
+        ? <AuthPage page={authPage} onNavigate={navigatePath} onAuthenticated={activateSession} notice={mode === "unavailable" ? authNotice : undefined} />
+        : mode === "checking" || mode === "auth" || mode === "unavailable"
+          ? <PublicSite page={publicPage} onNavigate={navigatePath} />
         : <div className={`app-shell color-theme-${settings.colorTheme ?? "emerald"} ${settings.lightMode ? "light-mode" : ""}`}>
        {loadingMessage && <InvoiceLoadingScreen key={loadingMessage} message={loadingMessage} overlay />}
       {sidebarOpen && <button className="mobile-backdrop" aria-label="Close navigation" onClick={() => setSidebarOpen(false)} />}

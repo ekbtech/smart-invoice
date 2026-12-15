@@ -131,7 +131,7 @@ async function createWorkspace(connection, input, userId, createUser, passwordHa
   );
   if (createUser) {
     await connection.execute(
-      "INSERT INTO users (id, email, full_name, password_hash) VALUES (?, ?, ?, ?)",
+      "INSERT INTO users (id, email, full_name, password_hash, email_verified_at) VALUES (?, ?, ?, ?, UTC_TIMESTAMP(3))",
       [userId, input.email, input.fullName, passwordHash],
     );
   }

@@ -153,7 +153,7 @@ async function resetDatabase(input) {
       [tenantId, input.businessName, input.email],
     );
     await connection.execute(
-      "INSERT INTO users (id, email, full_name, password_hash) VALUES (?, ?, ?, ?)",
+      "INSERT INTO users (id, email, full_name, password_hash, email_verified_at) VALUES (?, ?, ?, ?, UTC_TIMESTAMP(3))",
       [userId, input.email, input.fullName, passwordHash],
     );
     await connection.execute(

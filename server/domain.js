@@ -4,8 +4,9 @@ export const registerSchema = z.object({
   businessName: z.string().trim().min(2).max(160),
   fullName: z.string().trim().min(2).max(160),
   email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
-  password: z.string().min(4).max(128).refine((value) => Buffer.byteLength(value, "utf8") <= 72, "Password must be 72 UTF-8 bytes or fewer."),
+  password: z.string().min(12).max(128).refine((value) => Buffer.byteLength(value, "utf8") <= 72, "Password must be 72 UTF-8 bytes or fewer."),
   phone: z.string().trim().max(40).optional().default(""),
+  termsAccepted: z.literal(true),
   address: z.string().trim().max(500).optional().default(""),
   kraPin: z.string().trim().max(24).optional().default(""),
 });

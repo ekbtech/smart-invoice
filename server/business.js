@@ -1895,7 +1895,7 @@ router.post("/users", requireBusinessAdmin, async (request, response) => {
     const [existing] = await connection.execute("SELECT id FROM users WHERE email = ? LIMIT 1", [input.email]);
     if (existing.length) throw new HttpError(409, "EMAIL_IN_USE", "An account with that email already exists.");
     await connection.execute(
-      "INSERT INTO users (id, email, full_name, password_hash) VALUES (?, ?, ?, ?)",
+      "INSERT INTO users (id, email, full_name, password_hash, email_verified_at) VALUES (?, ?, ?, ?, UTC_TIMESTAMP(3))",
       [id, input.email, input.fullName, passwordHash],
     );
     await connection.execute(

@@ -5,10 +5,11 @@ import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
 import { config } from "./config.js";
 import { pool, inTransaction } from "./db.js";
-import { loginSchema, resetBusinessUserPasswordSchema } from "./domain.js";
+import { loginSchema, registerSchema, resetBusinessUserPasswordSchema } from "./domain.js";
 import { authMailer } from "./email.js";
 import { HttpError } from "./errors.js";
 import { createTotpSecret, createTotpUri, decryptMfaSecret, encryptMfaSecret, verifyTotp } from "./mfa.js";
+import { writeAudit } from "./audit.js";
 
 const router = Router();
 const loginAttempts = rateLimit({
@@ -32,6 +33,20 @@ const passwordResetAttempts = rateLimit({
   legacyHeaders: false,
   message: { error: { code: "PASSWORD_RESET_RATE_LIMIT", message: "Too many password recovery requests. Try again later." } },
 });
+const registrationAttempts = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 5,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: { error: { code: "REGISTRATION_RATE_LIMIT", message: "Too many registration attempts. Try again later." } },
+});
+const emailVerificationAttempts = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 8,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: { error: { code: "EMAIL_VERIFICATION_RATE_LIMIT", message: "Too many verification attempts. Try again later." } },
+});
 const tenantSelectionSchema = z.object({ tenantId: z.string().uuid() });
 const businessSchema = z.object({
   businessName: z.string().trim().min(2).max(160),
@@ -39,6 +54,28 @@ const businessSchema = z.object({
   phone: z.string().trim().max(40).optional().default(""),
   address: z.string().trim().max(500).optional().default(""),
   kraPin: z.string().trim().max(24).optional().default(""),
+});
+const emailAddressSchema = z.object({
+  email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
+});
+const termsVersion = "2026-12-15";
+
+router.get("/plans", async (_request, response) => {
+  const [rows] = await pool.execute(
+    `SELECT code, name, monthly_price_cents AS monthlyPriceCents,
+            invoice_limit AS invoiceLimit, user_limit AS userLimit, features
+     FROM subscription_plans WHERE active = TRUE
+     ORDER BY monthly_price_cents IS NULL, monthly_price_cents`,
+  );
+  response.json({
+    data: rows.map((row) => ({
+      ...row,
+      monthlyPriceCents: row.monthlyPriceCents === null ? null : Number(row.monthlyPriceCents),
+      invoiceLimit: row.invoiceLimit === null ? null : Number(row.invoiceLimit),
+      userLimit: row.userLimit === null ? null : Number(row.userLimit),
+      features: typeof row.features === "string" ? JSON.parse(row.features) : row.features,
+    })),
+  });
 });
 
 function consumeRecoveryCode(connection, userId, recoveryCode) {
@@ -104,8 +141,170 @@ async function getMemberships(userId) {
   return rows;
 }
 
-router.post("/register", (_request, _response, next) => {
-  next(new HttpError(403, "ADMIN_ACCOUNT_CREATION_ONLY", "Self-registration is disabled. Ask the platform administrator to create your account."));
+router.post("/register", registrationAttempts, async (request, response) => {
+  if (!authMailer.configured) {
+    throw new HttpError(503, "EMAIL_VERIFICATION_UNAVAILABLE", "Registration is temporarily unavailable because verification email is not configured.");
+  }
+  const input = registerSchema.parse(request.body);
+  const userId = randomUUID();
+  const tenantId = randomUUID();
+  const token = randomBytes(32).toString("base64url");
+  const passwordHash = await bcrypt.hash(input.password, 12);
+  try {
+    await inTransaction(async (connection) => {
+      const [existingUsers] = await connection.execute(
+        "SELECT id FROM users WHERE email = ? LIMIT 1 FOR UPDATE",
+        [input.email],
+      );
+      if (existingUsers.length) throw new HttpError(409, "EMAIL_IN_USE", "An account with that email already exists.");
+      await connection.execute(
+        `INSERT INTO users
+         (id, email, full_name, password_hash, terms_accepted_at, terms_version)
+         VALUES (?, ?, ?, ?, UTC_TIMESTAMP(3), ?)`,
+        [userId, input.email, input.fullName, passwordHash, termsVersion],
+      );
+      await connection.execute(
+        "INSERT INTO tenants (id, name, email, phone) VALUES (?, ?, ?, ?)",
+        [tenantId, input.businessName, input.email, input.phone || null],
+      );
+      await connection.execute(
+        "INSERT INTO memberships (tenant_id, user_id, role) VALUES (?, ?, 'owner')",
+        [tenantId, userId],
+      );
+      await connection.execute(
+        "INSERT INTO branches (id, tenant_id, name, phone, is_default) VALUES (?, ?, 'Main branch', ?, TRUE)",
+        [randomUUID(), tenantId, input.phone || null],
+      );
+      const [subscription] = await connection.execute(
+        `INSERT INTO subscriptions (id, tenant_id, plan_id, status, trial_ends_at)
+         SELECT ?, ?, id, 'trialing', DATE_ADD(UTC_TIMESTAMP(3), INTERVAL 14 DAY)
+         FROM subscription_plans WHERE code = 'starter'`,
+        [randomUUID(), tenantId],
+      );
+      if (subscription.affectedRows !== 1) {
+        throw new HttpError(503, "STARTER_PLAN_UNAVAILABLE", "New workspaces are temporarily unavailable. Please try again later.");
+      }
+      await connection.execute(
+        `INSERT INTO email_verification_tokens (id, user_id, token_hash, expires_at)
+         VALUES (?, ?, ?, DATE_ADD(UTC_TIMESTAMP(3), INTERVAL 24 HOUR))`,
+        [randomUUID(), userId, hashToken(token)],
+      );
+    });
+  } catch (error) {
+    if (error?.code === "ER_DUP_ENTRY") {
+      throw new HttpError(409, "EMAIL_IN_USE", "An account with that email already exists.");
+    }
+    throw error;
+  }
+
+  const verificationUrl = new URL("/verify-email", config.appOrigin);
+  verificationUrl.searchParams.set("token", token);
+  try {
+    await authMailer.sendEmailVerification({
+      to: input.email,
+      fullName: input.fullName,
+      verificationUrl: verificationUrl.toString(),
+    });
+  } catch (error) {
+    console.error("Email verification delivery failed:", error);
+    throw new HttpError(503, "EMAIL_VERIFICATION_DELIVERY_FAILED", "Your account is saved but not active yet. Use Resend verification email to try again.");
+  }
+  response.status(202).json({ data: { verificationRequired: true } });
+});
+
+router.post("/email-verification/resend", emailVerificationAttempts, async (request, response) => {
+  if (!authMailer.configured) {
+    throw new HttpError(503, "EMAIL_VERIFICATION_UNAVAILABLE", "Verification email is not configured. Contact support for assistance.");
+  }
+  const { email } = emailAddressSchema.parse(request.body);
+  const [rows] = await pool.execute(
+    `SELECT id, email, full_name FROM users
+     WHERE email = ? AND email_verified_at IS NULL AND disabled_at IS NULL LIMIT 1`,
+    [email],
+  );
+  const user = rows[0];
+  if (user) {
+    const token = randomBytes(32).toString("base64url");
+    await inTransaction(async (connection) => {
+      await connection.execute(
+        `UPDATE email_verification_tokens SET consumed_at = UTC_TIMESTAMP(3)
+         WHERE user_id = ? AND consumed_at IS NULL`,
+        [user.id],
+      );
+      await connection.execute(
+        `INSERT INTO email_verification_tokens (id, user_id, token_hash, expires_at)
+         VALUES (?, ?, ?, DATE_ADD(UTC_TIMESTAMP(3), INTERVAL 24 HOUR))`,
+        [randomUUID(), user.id, hashToken(token)],
+      );
+    });
+    const verificationUrl = new URL("/verify-email", config.appOrigin);
+    verificationUrl.searchParams.set("token", token);
+    try {
+      await authMailer.sendEmailVerification({
+        to: user.email,
+        fullName: user.full_name,
+        verificationUrl: verificationUrl.toString(),
+      });
+    } catch (error) {
+      console.error("Email verification delivery failed:", error);
+      throw new HttpError(503, "EMAIL_VERIFICATION_DELIVERY_FAILED", "We could not send the verification email. Please try again later.");
+    }
+  }
+  response.status(202).json({ data: { accepted: true } });
+});
+
+router.post("/email-verification/confirm", emailVerificationAttempts, async (request, response) => {
+  const { token } = z.object({
+    token: z.string().regex(/^[A-Za-z0-9_-]{40,60}$/),
+  }).parse(request.body);
+  const session = await inTransaction(async (connection) => {
+    const [rows] = await connection.execute(
+      `SELECT v.id AS verification_id, u.id AS user_id, u.email, u.full_name
+       FROM email_verification_tokens v
+       INNER JOIN users u ON u.id = v.user_id
+       WHERE v.token_hash = ? AND v.expires_at > UTC_TIMESTAMP(3)
+         AND v.consumed_at IS NULL AND u.disabled_at IS NULL
+       FOR UPDATE`,
+      [hashToken(token)],
+    );
+    const verifiedUser = rows[0];
+    if (!verifiedUser) {
+      throw new HttpError(400, "EMAIL_VERIFICATION_TOKEN_INVALID", "This verification link is invalid or has expired. Request a new one and try again.");
+    }
+    await connection.execute(
+      "UPDATE users SET email_verified_at = COALESCE(email_verified_at, UTC_TIMESTAMP(3)) WHERE id = ?",
+      [verifiedUser.user_id],
+    );
+    await connection.execute(
+      "UPDATE email_verification_tokens SET consumed_at = UTC_TIMESTAMP(3) WHERE id = ?",
+      [verifiedUser.verification_id],
+    );
+    const memberships = await getMemberships(verifiedUser.user_id);
+    if (memberships.length === 0) {
+      throw new HttpError(403, "NO_BUSINESS_ACCESS", "This account does not belong to an active business.");
+    }
+    const created = await createSession(connection, verifiedUser.user_id, memberships[0].id);
+    await writeAudit(connection, {
+      tenantId: memberships[0].id,
+      userId: verifiedUser.user_id,
+      action: "account.email_verified",
+      entityType: "user",
+      entityId: verifiedUser.user_id,
+    });
+    return {
+      ...created,
+      user: { id: verifiedUser.user_id, email: verifiedUser.email, fullName: verifiedUser.full_name },
+      memberships,
+    };
+  });
+  setSessionCookie(response, session.token, session.expiresAt);
+  response.json({
+    data: {
+      user: session.user,
+      tenants: session.memberships.map(({ id, name, currency, role }) => ({ id, name, currency, role })),
+      activeTenantId: session.memberships[0].id,
+    },
+  });
 });
 
 router.post("/password-reset/request", passwordResetAttempts, async (request, response) => {
@@ -185,13 +384,16 @@ router.post("/password-reset/confirm", passwordResetAttempts, async (request, re
 router.post("/login", loginAttempts, async (request, response) => {
   const input = loginSchema.parse(request.body);
   const [rows] = await pool.execute(
-    `SELECT id, email, full_name, password_hash, mfa_enabled, mfa_secret_enc
+    `SELECT id, email, full_name, password_hash, email_verified_at, mfa_enabled, mfa_secret_enc
      FROM users WHERE email = ? AND disabled_at IS NULL LIMIT 1`,
     [input.email],
   );
   const user = rows[0];
   const validPassword = user ? await bcrypt.compare(input.password, user.password_hash) : false;
   if (!validPassword) throw new HttpError(401, "INVALID_CREDENTIALS", "Email or password is incorrect.");
+  if (!user.email_verified_at) {
+    throw new HttpError(403, "EMAIL_NOT_VERIFIED", "Verify your email address before signing in. Use Resend verification email to receive a new link.");
+  }
   if (user.mfa_enabled) {
     const challengeToken = randomBytes(32).toString("base64url");
     await pool.execute(
