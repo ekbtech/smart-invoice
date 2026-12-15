@@ -20,9 +20,16 @@ test("business admin-created accounts accept a four-character password and norma
   assert.equal(businessUserSchema.safeParse({ ...input, password: "123" }).success, false);
   assert.equal(businessUserSchema.safeParse({ ...input, role: "owner" }).success, false);
   assert.equal(businessUserSchema.safeParse({ ...input, role: "admin" }).success, true);
-  assert.equal(registerSchema.safeParse({
-    businessName: "Lumina Studio", fullName: input.fullName, email: input.email, password: "A secure password 123!", termsAccepted: true,
-  }).success, true);
+  const registration = {
+    businessName: "Lumina Studio",
+    fullName: input.fullName,
+    email: input.email,
+    password: "A secure password 123!",
+    termsAccepted: true,
+  };
+  assert.equal(registerSchema.safeParse(registration).success, true);
+  assert.equal(registerSchema.safeParse({ ...registration, termsAccepted: false }).success, false);
+  assert.equal(registerSchema.safeParse({ ...registration, password: "short" }).success, false);
 });
 
 test("business password resets accept only bounded passwords", () => {

@@ -192,6 +192,7 @@
 .public-legal-content { max-width: 790px; padding: 28px; border: 1px solid #ffffff14; border-radius: 14px; background: #10141f; }
 .public-legal-content h2 { margin: 23px 0 7px; color: #e8e8f4; font-size: 15px; }
 .public-legal-content h2:first-child { margin-top: 0; }
+.public-legal-notice { padding: 11px 12px; border: 1px solid #bba8563d; border-radius: 8px; color: #dccd91 !important; background: #8d792317; }
 .public-legal-content p { color: #a0a7b9; font-size: 11px; line-height: 1.9; }
 .public-legal-content a { color: #b6a3ff; }
 .public-reveal { opacity: 0; transform: translateY(18px); transition: opacity .65s ease, transform .65s cubic-bezier(.2,.8,.2,1); transition-delay: var(--reveal-delay, 0ms); }
@@ -300,7 +301,7 @@
 .auth-admin-note { color: #838ca2; }
 .auth-admin-note svg { color: #a691f6; }
 .auth-home-link { margin: 0 0 19px; padding: 0; border: 0; color: #a6aec2; background: none; font-size: 10px; cursor: pointer; }
-.auth-home-link:hover, .auth-switch-prompt button, .auth-terms-option button, .auth-resend-link { color: #b6a3ff; }
+.auth-home-link:hover, .auth-switch-prompt button, .auth-terms-option a, .auth-resend-link { color: #b6a3ff; }
 .auth-pending-verification { margin-top: 20px; padding: 17px; border: 1px solid #8a79dc46; border-radius: 10px; background: #8a79dc12; }
 .auth-pending-verification strong { color: #ece9fa; font-size: 12px; }
 .auth-pending-verification p, .auth-verification-hint { color: #a5abc0; font-size: 10px; line-height: 1.7; }

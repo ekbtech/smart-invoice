@@ -1118,7 +1118,7 @@ function App() {
       || (mode === "server" && !isProtectedPath)
       ? <InvoiceLoadingScreen message={workspaceLoading ? "Loading your business…" : "Connecting to your workspace…"} />
       : authPage && (mode === "checking" || mode === "auth" || mode === "unavailable")
-        ? <AuthPage page={authPage} onNavigate={navigatePath} onAuthenticated={activateSession} notice={mode === "unavailable" ? authNotice : undefined} />
+        ? <AuthPage key={path} page={authPage} onNavigate={navigatePath} onAuthenticated={activateSession} notice={mode === "unavailable" ? authNotice : undefined} />
         : mode === "checking" || mode === "auth" || mode === "unavailable"
           ? <PublicSite page={publicPage} onNavigate={navigatePath} />
         : <div className={`app-shell color-theme-${settings.colorTheme ?? "emerald"} ${settings.lightMode ? "light-mode" : ""}`}>

@@ -54,6 +54,36 @@ function useReveal(page: PublicPage) {
   }, [page]);
 }
 
+function PublicCount({ value, suffix = "" }: { value: number; suffix?: string }) {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    let frame = 0;
+    const node = document.querySelector(`[data-count="${value}${suffix}"]`);
+    if (!node) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      observer.disconnect();
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        setCount(value);
+        return;
+      }
+      const start = performance.now();
+      const tick = (now: number) => {
+        const progress = Math.min(1, (now - start) / 850);
+        setCount(Math.round(value * (1 - (1 - progress) ** 3)));
+        if (progress < 1) frame = requestAnimationFrame(tick);
+      };
+      frame = requestAnimationFrame(tick);
+    }, { threshold: 0.6 });
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }, [value, suffix]);
+  return <strong data-count={`${value}${suffix}`}>{count}{suffix}</strong>;
+}
+
 function formatPrice(cents: number | null) {
   if (cents === null) return "Let's talk";
   return new Intl.NumberFormat("en-KE", {
@@ -162,10 +192,10 @@ export default function PublicSite({ page, onNavigate }: { page: PublicPage; onN
         </section>
 
         <section className="public-metrics"><div className="public-container public-metric-grid">
-          <div className="public-reveal"><strong>4</strong><span>recurring invoice schedules</span></div>
-          <div className="public-reveal"><strong>1</strong><span>connected business workspace</span></div>
-          <div className="public-reveal"><strong>24/7</strong><span>access to your records</span></div>
-          <div className="public-reveal"><strong>0</strong><span>need for spreadsheet juggling</span></div>
+          <div className="public-reveal"><PublicCount value={4} /><span>recurring billing frequencies</span></div>
+          <div className="public-reveal"><PublicCount value={14} /><span>day Starter plan trial</span></div>
+          <div className="public-reveal"><PublicCount value={100} /><span>line items per invoice</span></div>
+          <div className="public-reveal"><PublicCount value={5} /><span>photos per invoice</span></div>
         </div></section>
 
         <section className="public-section public-container public-benefit-row">
@@ -212,7 +242,7 @@ export default function PublicSite({ page, onNavigate }: { page: PublicPage; onN
       <section className="public-contact-grid"><div className="public-contact-card public-reveal"><span className="public-feature-icon"><MessageCircle /></span><h2>Talk to our team</h2><p>For product questions and support, email us or call during business hours.</p><a href="mailto:ekbtech005@gmail.com">ekbtech005@gmail.com <ArrowUpRight size={14} /></a><a href="tel:+254705712310">+254 705 712 310 <ArrowUpRight size={14} /></a></div><div className="public-contact-card public-contact-help public-reveal"><span className="public-feature-icon"><ShieldCheck /></span><h2>Already have a workspace?</h2><p>Sign in to manage invoices, customers, billing records, and team access.</p><SiteLink href="/login" onNavigate={onNavigate} className="public-button">Sign In <ArrowRight size={15} /></SiteLink></div></section>
     </main> : <main className="public-subpage public-container public-legal-page">
       <section className="public-subpage-hero public-reveal"><span className="public-kicker">SMART INVOICE PRO</span><h1>{title}</h1><p>Effective date: December 15, 2026</p></section>
-      {page === "terms" ? <article className="public-legal-content public-reveal"><h2>Using the service</h2><p>Smart Invoice provides business tools for preparing invoices, quotations, customer records, payment records, expenses, and reports. You are responsible for the accuracy and lawful use of information you enter and documents you issue.</p><h2>Accounts and workspaces</h2><p>Keep your account credentials confidential and provide accurate registration details. You are responsible for activity by users you authorize. Workspace owners and administrators manage team roles and access.</p><h2>Plans and availability</h2><p>Plans, limits, and trial availability are shown in the application and may be updated. Online subscription checkout is not currently provided. The service is supplied as-is and availability may vary while we improve it.</p><h2>Your records</h2><p>You retain responsibility for maintaining appropriate records, backups, tax compliance, and any documents sent to customers. Smart Invoice is not legal, accounting, or tax advice.</p><h2>Contact</h2><p>Questions about these terms? Email <a href="mailto:ekbtech005@gmail.com">ekbtech005@gmail.com</a>.</p></article> : <article className="public-legal-content public-reveal"><h2>Information we handle</h2><p>Account details, business profile information, customer and invoice records, and activity required to provide the Smart Invoice service. Sensitive authentication data is protected using access controls and secure storage practices.</p><h2>How information is used</h2><p>We use information to authenticate users, provide workspace features, generate documents and reports, deliver requested emails, protect the service, and meet legal obligations.</p><h2>Workspace privacy</h2><p>Business records are associated with a workspace. Authorized users can access records according to their assigned role. Do not enter information unless you have a lawful basis to do so.</p><h2>Retention and security</h2><p>Records are retained to support service operation and business continuity. We apply technical and organizational safeguards, but no internet service can guarantee absolute security.</p><h2>Contact</h2><p>For privacy questions or requests, email <a href="mailto:ekbtech005@gmail.com">ekbtech005@gmail.com</a>.</p></article>}
+      {page === "terms" ? <article className="public-legal-content public-reveal"><p className="public-legal-notice">These draft terms are provided as a starting point and should be reviewed by qualified legal counsel before production use.</p><h2>Using the service</h2><p>Smart Invoice provides business tools for preparing invoices, quotations, customer records, payment records, expenses, and reports. You are responsible for the accuracy and lawful use of information you enter and documents you issue.</p><h2>Accounts and workspaces</h2><p>Keep your account credentials confidential and provide accurate registration details. You are responsible for activity by users you authorize. Workspace owners and administrators manage team roles and access.</p><h2>Plans and availability</h2><p>Plans, limits, and trial availability are shown in the application and may be updated. Online subscription checkout is not currently provided. The service is supplied as-is and availability may vary while we improve it.</p><h2>Your records</h2><p>You retain responsibility for maintaining appropriate records, backups, tax compliance, and any documents sent to customers. Smart Invoice is not legal, accounting, or tax advice.</p><h2>Contact</h2><p>Questions about these terms? Email <a href="mailto:ekbtech005@gmail.com">ekbtech005@gmail.com</a>.</p></article> : <article className="public-legal-content public-reveal"><p className="public-legal-notice">This draft privacy notice should be reviewed and completed by qualified legal counsel before production use.</p><h2>Information we handle</h2><p>Account details, business profile information, customer and invoice records, and activity required to provide the Smart Invoice service. Sensitive authentication data is protected using access controls and secure storage practices.</p><h2>How information is used</h2><p>We use information to authenticate users, provide workspace features, generate documents and reports, deliver requested emails, protect the service, and meet legal obligations.</p><h2>Workspace privacy</h2><p>Business records are associated with a workspace. Authorized users can access records according to their assigned role. Do not enter information unless you have a lawful basis to do so.</p><h2>Retention and security</h2><p>Records are retained to support service operation and business continuity. We apply technical and organizational safeguards, but no internet service can guarantee absolute security.</p><h2>Contact</h2><p>For privacy questions or requests, email <a href="mailto:ekbtech005@gmail.com">ekbtech005@gmail.com</a>.</p></article>}
     </main>}
 
     <footer className="public-footer">

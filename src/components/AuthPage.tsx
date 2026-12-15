@@ -30,6 +30,9 @@ export default function AuthPage({ onAuthenticated, notice, page, onNavigate }: 
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [pendingEmail, setPendingEmail] = useState("");
+  const isRegister = page === "register";
+  const isVerify = page === "verify";
+  const isForgot = page === "forgot" || recoveryMode === "request";
 
   useEffect(() => {
     if (!resetToken) return;
@@ -83,7 +86,7 @@ export default function AuthPage({ onAuthenticated, notice, page, onNavigate }: 
         await onAuthenticated(session);
         return;
       }
-      if (recoveryMode === "request") {
+      if (isForgot) {
         await apiRequest<{ accepted: boolean }>("/auth/password-reset/request", {
           method: "POST",
           body: JSON.stringify({ email }),
@@ -139,9 +142,6 @@ export default function AuthPage({ onAuthenticated, notice, page, onNavigate }: 
     }
   }
 
-  const isRegister = page === "register";
-  const isVerify = page === "verify";
-  const isForgot = recoveryMode === "request";
   const heading = challengeToken ? "Verify your identity"
     : isRegister ? "Create your workspace"
       : isVerify ? "Verify your email"
@@ -190,7 +190,7 @@ export default function AuthPage({ onAuthenticated, notice, page, onNavigate }: 
               <label className="field"><span>Business name</span><input autoComplete="organization" required minLength={2} maxLength={160} value={businessName} onChange={(event) => setBusinessName(event.target.value)} placeholder="Your business" /></label>
               <label className="field"><span>Phone number</span><input autoComplete="tel" type="tel" maxLength={40} value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+254 700 000 000" /></label>
             </>}
-            {(resetToken || recoveryMode !== "request") && <label className="field">
+            {(resetToken || (page !== "forgot" && recoveryMode !== "request")) && <label className="field">
               <span>{resetToken ? "New password" : "Password"}</span>
               <div className="auth-input-wrap">
                 <LockKeyhole size={15} />
@@ -202,8 +202,8 @@ export default function AuthPage({ onAuthenticated, notice, page, onNavigate }: 
               <span>Confirm password</span>
               <div className="auth-input-wrap"><LockKeyhole size={15} /><input type="password" autoComplete="new-password" required minLength={isRegister ? 12 : 4} maxLength={128} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} placeholder="Enter your password again" /></div>
             </label>}
-            {isRegister && <label className="auth-terms-option"><input type="checkbox" required checked={termsAccepted} onChange={(event) => setTermsAccepted(event.target.checked)} /><span>I agree to the <button type="button" onClick={() => onNavigate("/terms")}>Terms of Service</button> and <button type="button" onClick={() => onNavigate("/privacy")}>Privacy Policy</button>.</span></label>}
-            {!resetToken && recoveryMode === null && <div className="auth-form-options">
+            {isRegister && <label className="auth-terms-option"><input type="checkbox" required checked={termsAccepted} onChange={(event) => setTermsAccepted(event.target.checked)} /><span>I agree to the <a href="/terms" target="_blank" rel="noreferrer">Terms of Service</a> and <a href="/privacy" target="_blank" rel="noreferrer">Privacy Policy</a>.</span></label>}
+            {!resetToken && page === "login" && recoveryMode === null && <div className="auth-form-options">
               <label className="auth-remember-option">
                 <input type="checkbox" checked={rememberMe} onChange={(event) => setRememberMe(event.target.checked)} />
                 <span>Remember me</span>
@@ -217,7 +217,7 @@ export default function AuthPage({ onAuthenticated, notice, page, onNavigate }: 
             {submitting ? "Please wait…" : challengeToken ? "Verify and sign in" : isRegister ? "Create workspace" : isVerify ? "Verify email and continue" : resetToken ? "Reset password" : recoveryMode === "request" ? "Send reset link" : "Sign in to workspace"}<ArrowRight size={16} />
           </button>
         </form>}
-        {(challengeToken || recoveryMode || isVerify) && <button className="text-button auth-back" onClick={() => { setChallengeToken(""); backToSignIn(); onNavigate("/login"); }}>Back to sign in</button>}
+        {(challengeToken || recoveryMode || isForgot || isVerify) && <button className="text-button auth-back" onClick={() => { setChallengeToken(""); backToSignIn(); onNavigate("/login"); }}>Back to sign in</button>}
         {!challengeToken && !isVerify && !isRegister && !isForgot && !resetToken && <p className="auth-switch-prompt">New to Smart Invoice? <button onClick={() => onNavigate("/register")}>Create a workspace</button></p>}
         {!challengeToken && !isVerify && isRegister && !pendingEmail && <p className="auth-switch-prompt">Already have an account? <button onClick={() => onNavigate("/login")}>Sign in</button></p>}
         {!challengeToken && <p className="auth-admin-note"><ShieldCheck size={14} /> Secure access for your business workspace</p>}

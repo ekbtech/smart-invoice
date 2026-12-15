@@ -2,6 +2,31 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createAuthMailer, createDocumentMailer } from "./email.js";
 
+test("auth mailer sends a one-time email verification link", async () => {
+  const messages = [];
+  const authMailer = createAuthMailer({
+    host: "smtp.example.test",
+    port: 587,
+    secure: false,
+    user: "sender@example.test",
+    password: "secret",
+    fromEmail: "",
+    fromName: "Smart Invoice Pro",
+  }, "https://invoices.example.test", () => ({
+    sendMail: async (message) => messages.push(message),
+  }));
+  const verificationUrl = "https://invoices.example.test/verify-email?token=one-time-token";
+  await authMailer.sendEmailVerification({
+    to: "user@example.test",
+    fullName: "Example User",
+    verificationUrl,
+  });
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].to, "user@example.test");
+  assert.match(messages[0].text, /expires in 24 hours/);
+  assert.match(messages[0].text, /one-time-token/);
+});
+
 test("auth mailer sends a password reset link without exposing a token in stored attachments", async () => {
   const messages = [];
   const authMailer = createAuthMailer({
