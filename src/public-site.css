@@ -321,3 +321,61 @@
 @media (prefers-reduced-motion: reduce) {
   .public-site { scroll-behavior: auto; }
 }
+.public-site {
+  --public-bg: #0b1120;
+  --public-panel: #111a2c;
+  --public-panel-light: #151f33;
+  --public-purple: #2f7048;
+  --public-blue: #41d6a0;
+  background: radial-gradient(ellipse at 50% -32%, #174b3240, transparent 54%), var(--public-bg);
+}
+.public-header { background: #0b1120dc; }
+.public-brand strong { color: #dcfce9; }
+.public-brand-mark { border-color: #2f704866; color: #dcfce9; background: linear-gradient(145deg, #2f7048, #17633a); box-shadow: 0 7px 25px #17633a40; }
+.public-button, .auth-submit, .auth-submit:hover:not(:disabled) { background: linear-gradient(105deg, #2f7048, #17633a); box-shadow: 0 8px 26px #17633a40; }
+.public-button:hover { box-shadow: 0 13px 34px #17633a66; }
+.public-button-quiet:hover { border-color: #67bc8360; background: #2f70481f; }
+.public-play { border-color: #67bc8340; color: #a5d5b9; }
+.public-kicker, .public-kicker svg, .public-trust-note svg { color: #a5d5b9; }
+.public-hero h1 span, .public-section-heading h2 span, .public-metric-grid strong { background-image: linear-gradient(95deg, #dcfce9 5%, #67bc83 70%, #41d6a0); }
+.public-hero-glow { background: radial-gradient(ellipse, #2f70484c 0, #17633a24 41%, transparent 72%); }
+.public-orbit { border-color: #67bc831c; }
+.public-dashboard { border-color: #67bc8335; box-shadow: 0 25px 90px #02030b99, 0 0 60px #17633a30; }
+.public-dash-sample { color: #a5d5b9; }
+.public-dash-brand i { background: linear-gradient(140deg, #67bc83, #17633a); }
+.public-dash-avatar { border-color: #67bc8340; color: #dcfce9; background: #17633a3d; }
+.public-dash-add { border-color: #67bc8355; color: #dcfce9; background: #17633a30; }
+.public-dash-chart svg defs stop:first-child { stop-color: #41d6a0; }
+.public-dash-chart svg path:last-child { stroke: #67bc83; }
+.public-invoice-mark { color: #a5d5b9; background: #17633a35; }
+.public-float-icon, .public-float-chart { color: #a5d5b9; background: #17633a35; }
+.public-proof-items svg, .public-feature-icon, .public-feature-note { color: #a5d5b9; }
+.public-feature-icon { border-color: #67bc8340; background: linear-gradient(145deg, #2f704830, #17633a24); }
+.public-feature-card:hover, .public-about-card:hover { border-color: #67bc8359; background: linear-gradient(145deg, #172a26, #101a20); }
+.public-text-link, .public-footer-links a:hover { color: #a5d5b9; }
+.public-text-link:hover { color: #dcfce9; }
+.public-metrics { background: linear-gradient(90deg, #17633a30, #151f3373, #17633a24); }
+.public-benefit-orb { background: radial-gradient(circle, #2f70484a, #17633a2b 48%, transparent 72%); }
+.public-benefit-card { border-color: #67bc8340; }
+.public-benefit-progress i { background: linear-gradient(90deg, #2f7048, #41d6a0); }
+.public-benefit-copy li svg, .public-benefit-chip svg { color: #67bc83; }
+.public-faq-item button svg { color: #67bc83; }
+.public-cta { border-color: #67bc8340; background: radial-gradient(ellipse at 20% 5%, #17633a36, transparent 52%), linear-gradient(120deg, #17251f, #111a2c); }
+.public-plan-featured { border-color: #67bc8385; background: radial-gradient(ellipse at top, #17633a40, transparent 58%), #141c25; box-shadow: 0 15px 55px #17633a30; }
+.public-plan-label i { border-color: #67bc834a; color: #dcfce9; background: #17633a35; }
+.public-feature-note { border-color: #67bc8340; background: #17633a14; }
+.auth-page { background: radial-gradient(ellipse at 18% 18%, #174b3245 0, transparent 38%), radial-gradient(ellipse at 82% 78%, #17633a38 0, transparent 37%), #0b1120; }
+.auth-page::before { background-image: linear-gradient(#67bc8310 1px, transparent 1px), linear-gradient(90deg, #67bc8310 1px, transparent 1px); }
+.auth-decoration-one { background: radial-gradient(circle, #2f704832, transparent 70%); }
+.auth-decoration-two { background: radial-gradient(circle, #41d6a026, transparent 70%); }
+.auth-card { border-top-color: #2f7048; background: linear-gradient(145deg, #151f33, #101a2a 78%); }
+.auth-app-brand strong, .auth-card-icon, .auth-admin-note svg { color: #a5d5b9; }
+.auth-brand-mark { border-color: #2f7048; background: linear-gradient(145deg, #2f7048, #17633a); box-shadow: 0 6px 20px #17633a40; }
+.auth-card-icon { border-color: #67bc8342; background: #17633a30; }
+.auth-input-wrap:focus-within { border-color: #67bc83; box-shadow: 0 0 0 3px #17633a38; }
+.password-visibility:hover, .auth-home-link:hover, .auth-switch-prompt button, .auth-terms-option a, .auth-resend-link, .auth-back, .auth-pending-verification .text-button { color: #a5d5b9; }
+.password-visibility:hover { background: #17633a24; }
+.auth-remember-option input, .auth-terms-option input { accent-color: #41d6a0; }
+.auth-forgot-link { color: #a5d5b9; }
+.auth-pending-verification { border-color: #67bc8346; background: #17633a24; }
+.public-site :focus-visible, .auth-page :focus-visible { outline-color: #67bc83; }
