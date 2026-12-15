@@ -167,7 +167,7 @@ export default function PublicSite({ page, onNavigate }: { page: PublicPage; onN
             <div className="public-orbit public-orbit-two" />
             <div className="public-float-tag public-float-left"><span className="public-float-icon"><Check size={15} /></span><span><strong>Invoice issued</strong><small>Ready to share</small></span></div>
             <div className="public-dashboard">
-              <div className="public-dash-top"><span className="public-dash-brand"><i /> smart invoice</span><span className="public-dash-avatar">JM</span></div>
+              <div className="public-dash-top"><span className="public-dash-brand"><i /> smart invoice</span><span className="public-dash-sample">SAMPLE PREVIEW</span><span className="public-dash-avatar">JM</span></div>
               <div className="public-dash-heading"><div><small>MONDAY, DECEMBER 15</small><strong>Good morning, James</strong></div><span className="public-dash-add">＋ New invoice</span></div>
               <div className="public-dash-stats">
                 <div><small>Total invoiced</small><strong>KES 248,500</strong><span>↗ This month</span></div>

@@ -62,7 +62,8 @@ The reset asks you to type the configured database name and securely prompts for
 
 ## Implemented
 
-- Business Admin-created workspace accounts, login sessions, business role checks, and MFA setup, verification, recovery-code, and disable flows. The Admin role has full business permissions; public self-registration is disabled.
+- Public business registration with transactional workspace setup, email verification, and a 14-day Starter trial; secure login sessions, business role checks, and MFA setup, verification, recovery-code, and disable flows. Unverified accounts cannot sign in.
+- Public Home, About, Features, Pricing, Contact, Terms, and Privacy pages, with mobile navigation and plan details loaded from the configured subscription plans.
 - Customer and product management, invoices and invoice numbering, issue/void workflows, partial payments, quotations and conversion, adjustment notes, branches, notifications, reports, and audit records.
 - Tenant-scoped supplier records and expense management, including edits, supplier archiving, expense voiding, input-VAT calculation, and audit events for record changes.
 - Period-based Tax Management reports for VAT collected (with proportional credit-note adjustments), input VAT recorded on expenses, and net VAT by currency, with downloadable CSV summaries.
@@ -95,9 +96,9 @@ The reset asks you to type the configured database name and securely prompts for
 
 M-Pesa and KRA eTIMS integrations are intentionally deferred. Subscription administration currently changes plan/status manually; no checkout or subscription payment provider is connected. Comprehensive database-backed integration/tenant-isolation testing remains unfinished. Recurring invoices are issued by the API worker but are not emailed.
 
-To enable invoice, quotation, and password recovery emails, configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, and (when required by the provider) both `SMTP_USER` and `SMTP_PASSWORD` in the API environment. Set `SMTP_FROM_EMAIL` or use the authenticated `SMTP_USER` as the sender. Optionally set `SMTP_FROM_NAME`; for invoice and quotation emails the business email is used if no sender address is set. Keep SMTP credentials out of source control and use the provider's recommended TLS settings.
+To enable account verification, password recovery, invoice, and quotation emails, configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, and (when required by the provider) both `SMTP_USER` and `SMTP_PASSWORD` in the API environment. Set `SMTP_FROM_EMAIL` or use the authenticated `SMTP_USER` as the sender. Optionally set `SMTP_FROM_NAME`; for invoice and quotation emails the business email is used if no sender address is set. Keep SMTP credentials out of source control and use the provider's recommended TLS settings.
 
-Password recovery links expire after 30 minutes and can be used once. Completing recovery verifies ownership of the account email, changes the password, signs out all active sessions, and invalidates outstanding MFA sign-in challenges. SMTP must be configured for recovery; otherwise, the API reports that recovery email is unavailable and users can contact their business administrator for assistance.
+Email verification links expire after 24 hours and can be used once; pending registrations can request another verification email. Password recovery links expire after 30 minutes and can be used once. Completing recovery verifies ownership of the account email, changes the password, signs out all active sessions, and invalidates outstanding MFA sign-in challenges. SMTP must be configured for account verification and recovery; otherwise, the API reports that email delivery is unavailable. Subscription checkout is not yet available; plan administration remains manual.
 
 ## Windows desktop application
 

@@ -51,6 +51,7 @@
 .public-dash-top, .public-dash-heading, .public-dash-chart-head, .public-dash-invoice { display: flex; align-items: center; justify-content: space-between; }
 .public-dash-top { padding-bottom: 15px; border-bottom: 1px solid #ffffff0d; }
 .public-dash-brand { display: flex; align-items: center; gap: 7px; color: #dfe1ef; font-size: 9px; font-weight: 700; }
+.public-dash-sample { margin-left: auto; margin-right: 12px; color: #a9a0c9; font-size: 7px; font-weight: 700; letter-spacing: .8px; }
 .public-dash-brand i { width: 12px; height: 12px; border-radius: 4px; background: linear-gradient(140deg, #9d7bff, #4489e9); }
 .public-dash-avatar { display: grid; width: 25px; height: 25px; place-items: center; border: 1px solid #a48bff3a; border-radius: 50%; color: #ddd4ff; background: #4b3b773d; font-size: 8px; font-weight: 700; }
 .public-dash-heading { padding: 19px 0 16px; }
