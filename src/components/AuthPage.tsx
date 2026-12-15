@@ -152,7 +152,7 @@ export default function AuthPage({ onAuthenticated, notice, page, onNavigate }: 
       : isVerify ? "Confirm your email address to activate your business workspace."
         : resetToken ? "Choose a new password for your account."
           : isForgot ? "Enter your account email and we’ll send a secure reset link."
-            : "Use the account created for you by your administrator.";
+            : "Sign in to your Smart Invoice business workspace.";
 
   return (
     <main className="auth-page">
