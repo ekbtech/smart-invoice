@@ -344,7 +344,8 @@
 .public-brand-mark { border-color: #bfdbfe; color: #fff; background: linear-gradient(145deg, #3b82f6, #2563eb); box-shadow: 0 7px 25px #2563eb26; }
 .public-nav > a, .public-nav .public-signin { color: #475569; }
 .public-nav > a:hover, .public-nav > .public-nav-active { color: #0f172a; }
-.public-button, .auth-submit, .auth-submit:hover:not(:disabled) { color: #fff; background: var(--public-primary); box-shadow: 0 8px 26px color-mix(in srgb, var(--public-primary) 15%, transparent); }
+.public-button { color: #fff; background: var(--public-primary); box-shadow: 0 8px 26px color-mix(in srgb, var(--public-primary) 15%, transparent); }
+.auth-submit, .auth-submit:hover:not(:disabled) { color: #fff; background: var(--color-primary); box-shadow: 0 8px 26px color-mix(in srgb, var(--color-primary) 15%, transparent); }
 .public-button:hover { background: var(--public-primary-hover); box-shadow: 0 13px 34px color-mix(in srgb, var(--public-primary) 20%, transparent); }
 .public-button-quiet { color: #334155; border-color: #e2e8f0; background: #fff; }
 .public-button-quiet:hover { border-color: #bfdbfe; background: #eff6ff; }
