@@ -4,7 +4,7 @@ import {
   ArrowDownLeft, ArrowRight, ArrowUpRight, Bell, BriefcaseBusiness, CalendarDays, Check, Download,
   ChevronDown, ChevronLeft, ChevronRight, CircleHelp, CreditCard, FileBarChart, FilePlus2,
   FileText, LayoutDashboard, LogOut, Menu, MoreHorizontal, Package, Plus, Search, Settings,
-  Palette, ShieldCheck, Sun, Users, WalletCards, X, Truck, Receipt, Lightbulb, Plug,
+  Moon, Palette, ShieldCheck, Sun, Users, WalletCards, X, Truck, Receipt, Lightbulb, Plug,
 } from "lucide-react";
 import AccountSecurity from "./components/AccountSecurity";
 import AdjustmentNotesPage from "./components/AdjustmentNotesPage";
@@ -245,13 +245,11 @@ function App() {
   const [settings, setSettings] = useState<AppSettings>(() => {
     const savedSettings = readStorage("sip-settings", initialSettings);
     const savedLightMode = readStorage("sip-light-mode", savedSettings.lightMode);
-    const savedColorTheme = readStorage("sip-color-theme", savedSettings.colorTheme ?? "emerald");
-    const shouldMigrateTheme = !readStorage("sip-smart-pos-theme-migrated", false);
-    const migrateLegacyDefaults = shouldMigrateTheme && !savedLightMode && savedColorTheme === "blue";
+    const savedColorTheme = readStorage("sip-color-theme", savedSettings.colorTheme ?? "blue");
     return {
       ...savedSettings,
-      lightMode: migrateLegacyDefaults ? true : savedLightMode,
-      colorTheme: migrateLegacyDefaults ? "emerald" : savedColorTheme,
+      lightMode: savedLightMode,
+      colorTheme: savedColorTheme,
       invoiceLayout: savedSettings.invoiceLayout ?? "classic",
       logoUrl: savedSettings.logoUrl ?? null,
       letterheadUrl: savedSettings.letterheadUrl ?? null,
@@ -343,11 +341,6 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (!readStorage("sip-smart-pos-theme-migrated", false)) {
-      localStorage.setItem("sip-smart-pos-theme-migrated", JSON.stringify(true));
-    }
-  }, []);
-  useEffect(() => {
     let active = true;
     apiRequest<Session | null>("/auth/me").then(async (currentSession) => {
       if (!active) return;
@@ -391,7 +384,7 @@ function App() {
     if (mode === "demo") localStorage.setItem("sip-settings", JSON.stringify(settings));
     if (mode === "server") {
       localStorage.setItem("sip-light-mode", JSON.stringify(settings.lightMode));
-      localStorage.setItem("sip-color-theme", JSON.stringify(settings.colorTheme ?? "emerald"));
+      localStorage.setItem("sip-color-theme", JSON.stringify(settings.colorTheme ?? "blue"));
     }
   }, [mode, settings]);
   useEffect(() => { if (mode === "demo") localStorage.setItem("sip-customers", JSON.stringify(customers)); }, [mode, customers]);
@@ -1121,7 +1114,7 @@ function App() {
         ? <AuthPage key={path} page={authPage} onNavigate={navigatePath} onAuthenticated={activateSession} notice={mode === "unavailable" ? authNotice : undefined} />
         : mode === "checking" || mode === "auth" || mode === "unavailable"
           ? <PublicSite page={publicPage} onNavigate={navigatePath} />
-        : <div className={`app-shell color-theme-${settings.colorTheme ?? "emerald"} ${settings.lightMode ? "light-mode" : ""}`}>
+        : <div className={`app-shell color-theme-${settings.colorTheme ?? "blue"} ${settings.lightMode ? "light-mode" : ""}`}>
        {loadingMessage && <InvoiceLoadingScreen key={loadingMessage} message={loadingMessage} overlay />}
       {sidebarOpen && <button className="mobile-backdrop" aria-label="Close navigation" onClick={() => setSidebarOpen(false)} />}
       <aside id="workspace-sidebar" className={`sidebar ${sidebarOpen ? "sidebar-open" : ""} ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
@@ -1197,7 +1190,7 @@ function App() {
           </div>
           <div className="topbar-right">
             <label className="search-box"><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} onKeyDown={searchWorkspace} placeholder={`Search ${searchScope(view)}…`} aria-label={`Search ${searchScope(view)}`} />{search && <button className="clear-search" onClick={() => setSearch("")} aria-label="Clear search"><X size={14} /></button>}<kbd>Enter</kbd></label>
-            <button className="icon-button theme-toggle" aria-label={settings.lightMode ? "Switch to dark mode" : "Switch to light mode"} onClick={() => setSettings((current) => ({ ...current, lightMode: !current.lightMode }))}>{settings.lightMode ? <Sun size={18} /> : <Sun size={18} />}</button>
+            <button className="icon-button theme-toggle" aria-label={settings.lightMode ? "Switch to dark mode" : "Switch to light mode"} onClick={() => setSettings((current) => ({ ...current, lightMode: !current.lightMode }))}>{settings.lightMode ? <Moon size={18} /> : <Sun size={18} />}</button>
             <span className={`connection-badge ${mode === "server" ? "connection-live" : ""}`}><i />{mode === "server" ? "Connected" : "Local demo"}</span>
             <div className="notification-anchor">
               <button className="icon-button notification-button" aria-label="Notifications" aria-expanded={notificationsOpen} onClick={() => setNotificationsOpen((open) => !open)}><Bell size={18} /><i /></button>
@@ -1816,21 +1809,21 @@ function SettingsPage({ settings, serverMode, userEmail, userRole, onChange, onS
         <section className="panel settings-section" id="business"><div className="panel-heading"><div><h2>Business profile</h2><p>{settings.letterheadUrl ? "Business details are optional while you use a complete letterhead." : settings.logoUrl ? "All four details are required when you use a logo." : "This information appears on your invoices when you use a logo."}</p></div><span className="settings-section-icon"><BriefcaseBusiness size={17} /></span></div><div className="form-grid"><label className="field"><span>Business name{settings.logoUrl ? " *" : ""}</span><input value={settings.businessName} required={Boolean(settings.logoUrl)} onChange={(event) => onChange({ ...settings, businessName: event.target.value })} /></label><label className="field"><span>Business email{settings.logoUrl ? " *" : ""}</span><input type="email" value={settings.email} required={Boolean(settings.logoUrl)} onChange={(event) => onChange({ ...settings, email: event.target.value })} /></label><label className="field"><span>Phone number{settings.logoUrl ? " *" : ""}</span><input value={settings.phone} required={Boolean(settings.logoUrl)} onChange={(event) => onChange({ ...settings, phone: event.target.value })} /></label><label className="field"><span>Business address{settings.logoUrl ? " *" : ""}</span><input value={settings.address} required={Boolean(settings.logoUrl)} onChange={(event) => onChange({ ...settings, address: event.target.value })} /></label></div><BusinessBranding settings={settings} serverMode={serverMode} canManage={!serverMode || userRole === "owner" || userRole === "admin"} onChange={onChange} /></section>
         <section className="panel settings-section" id="invoicing"><div className="panel-heading"><div><h2>Invoice defaults</h2><p>Choose your default currency and tax rate.</p></div><span className="settings-section-icon"><FileText size={17} /></span></div><div className="form-grid"><label className="field"><span>Default currency</span><select value={settings.currency} onChange={(event) => onChange({ ...settings, currency: event.target.value })}><option value="KES">KES · Kenyan Shilling</option><option value="USD">USD · US Dollar</option><option value="EUR">EUR · Euro</option><option value="GBP">GBP · British Pound</option><option value="UGX">UGX · Ugandan Shilling</option><option value="TZS">TZS · Tanzanian Shilling</option></select></label><label className="field"><span>Default VAT / tax (%)</span><input type="number" min="0" max="100" step="0.01" value={(settings.taxRateBps / 100).toFixed(2)} onChange={(event) => onChange({ ...settings, taxRateBps: Math.round(Number(event.target.value) * 100) })} /></label></div><p className="settings-note"><CircleHelp size={15} /> Changes apply to new invoices. Existing invoices keep their original currency and tax calculation.</p></section>
         <section className="panel settings-section" id="appearance">
-          <div className="panel-heading"><div><h2>Appearance</h2><p>Choose a coordinated accent and readable font color for your workspace.</p></div><span className="settings-section-icon"><Palette size={17} /></span></div>
+          <div className="panel-heading"><div><h2>Appearance</h2><p>Clean Professional is the default. Choose another accent or switch to dark mode.</p></div><span className="settings-section-icon"><Palette size={17} /></span></div>
           <div className="appearance-theme-grid" role="group" aria-label="Workspace color theme">
             {([
-              { id: "blue", label: "Ocean blue", color: "#6385ff", font: "#dce6ff", lightFont: "#203560" },
+              { id: "blue", label: "Clean Professional", color: "#2563eb", font: "#dbeafe", lightFont: "#0f172a" },
               { id: "emerald", label: "Smart POS green", color: "#17633a", font: "#d7f8e9", lightFont: "#173f2b" },
               { id: "violet", label: "Violet", color: "#9b7bf5", font: "#eee5ff", lightFont: "#402b70" },
               { id: "rose", label: "Rose", color: "#ec6b91", font: "#ffe3eb", lightFont: "#702b45" },
               { id: "amber", label: "Amber", color: "#e5a83b", font: "#fff1d2", lightFont: "#63451a" },
-            ] as const).map((theme) => <button type="button" key={theme.id} className={`appearance-theme-option ${settings.colorTheme === theme.id ? "appearance-theme-selected" : ""}`} aria-pressed={(settings.colorTheme ?? "emerald") === theme.id} onClick={() => onChange({ ...settings, colorTheme: theme.id })}>
+            ] as const).map((theme) => <button type="button" key={theme.id} className={`appearance-theme-option ${settings.colorTheme === theme.id ? "appearance-theme-selected" : ""}`} aria-pressed={(settings.colorTheme ?? "blue") === theme.id} onClick={() => onChange({ ...settings, colorTheme: theme.id })}>
               <span className="appearance-theme-swatch" style={{ backgroundColor: theme.color }} />
               <span className="appearance-theme-label"><strong>{theme.label}</strong><small style={{ color: settings.lightMode ? theme.lightFont : theme.font }}>Aa · sample text</small></span>
               <span className="appearance-theme-check">{settings.colorTheme === theme.id ? <Check size={15} /> : null}</span>
             </button>)}
           </div>
-          <label className="setting-toggle-row appearance-light-toggle"><div><strong>Light theme</strong><small>Switch between light and dark surfaces; the selected accent and font colors adapt automatically.</small></div><button role="switch" aria-checked={settings.lightMode} className={`toggle-switch ${settings.lightMode ? "toggle-on" : ""}`} onClick={() => onChange({ ...settings, lightMode: !settings.lightMode })}><span /></button></label>
+          <label className="setting-toggle-row appearance-light-toggle"><div><strong>Dark mode</strong><small>Use dark surfaces instead of the default Clean Professional light theme.</small></div><button role="switch" aria-checked={!settings.lightMode} className={`toggle-switch ${!settings.lightMode ? "toggle-on" : ""}`} onClick={() => onChange({ ...settings, lightMode: !settings.lightMode })}><span /></button></label>
         </section>
         {serverMode && <AccountSecurity email={userEmail} />}
         {serverMode && <InvoiceTemplates canManage={userRole === "owner" || userRole === "admin"} />}

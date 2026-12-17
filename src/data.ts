@@ -21,7 +21,7 @@ export const initialSettings: AppSettings = {
   currency: "KES",
   taxRateBps: 1600,
   lightMode: true,
-  colorTheme: "emerald",
+  colorTheme: "blue",
   invoiceLayout: "classic",
   logoUrl: null,
 };

@@ -135,7 +135,7 @@ export async function loadWorkspaceData(currentSettings: AppSettings): Promise<W
       currency: business.currency,
       taxRateBps: business.taxRateBps,
       lightMode: currentSettings.lightMode,
-      colorTheme: currentSettings.colorTheme ?? "emerald",
+      colorTheme: currentSettings.colorTheme ?? "blue",
       invoiceLayout: business.invoiceLayout ?? "classic",
       logoUrl: business.logoUrl ?? null,
       letterheadUrl: business.letterheadUrl ?? null,
