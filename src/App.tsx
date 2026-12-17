@@ -245,7 +245,9 @@ function App() {
   const [settings, setSettings] = useState<AppSettings>(() => {
     const savedSettings = readStorage("sip-settings", initialSettings);
     const savedLightMode = readStorage("sip-light-mode", savedSettings.lightMode);
-    const savedColorTheme = readStorage("sip-color-theme", savedSettings.colorTheme ?? "blue");
+    const storedColorTheme = readStorage("sip-color-theme", savedSettings.colorTheme ?? "blue");
+    const isCleanThemeMigrationPending = !readStorage("sip-clean-professional-theme-migrated", false);
+    const savedColorTheme = isCleanThemeMigrationPending && storedColorTheme === "emerald" ? "blue" : storedColorTheme;
     return {
       ...savedSettings,
       lightMode: savedLightMode,
@@ -338,6 +340,12 @@ function App() {
 
   useEffect(() => () => {
     if (loadingTimer.current !== null) window.clearTimeout(loadingTimer.current);
+  }, []);
+
+  useEffect(() => {
+    if (!readStorage("sip-clean-professional-theme-migrated", false)) {
+      localStorage.setItem("sip-clean-professional-theme-migrated", JSON.stringify(true));
+    }
   }, []);
 
   useEffect(() => {

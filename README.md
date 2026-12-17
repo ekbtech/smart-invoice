@@ -86,7 +86,7 @@ The reset asks you to type the configured database name and securely prompts for
 - Issued invoices and quotations can be emailed with their generated PDF attached after SMTP is configured. Recipient emails are optional for saving documents but required when sending.
 - Subscription plan visibility, starter/professional/business/enterprise plan configuration, invoice and user caps, read-only access for expired/suspended subscriptions, and an environment-allowlisted platform administrator console for plans and subscription status.
 - Platform administrators configured in `PLATFORM_ADMIN_EMAILS` are exempt from workspace subscription status, feature, invoice, and user limits while signed in, without changing plan restrictions for other workspace members.
-- Appearance settings with five coordinated blue, emerald, violet, rose, and amber color themes; foreground font colors adapt to light or dark mode and are saved per browser.
+- Appearance settings default to the Clean Professional light theme (blue accents, slate text, white cards, and a light workspace), with optional persisted dark mode and emerald, violet, rose, and amber accent choices.
 - Streaming AES-256-GCM encrypted database backups, integrity verification before restore, and guarded restore into a newly migrated empty database.
 - A hardened Electron Windows desktop shell that loads a configured hosted HTTPS application and keeps the existing same-origin API architecture.
 - Integer-cent invoice calculations, tenant-scoped database relationships, and transaction-backed financial operations.

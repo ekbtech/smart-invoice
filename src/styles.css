@@ -50,6 +50,14 @@ button:disabled { opacity: .46; cursor: not-allowed !important; }
   --shadow: 0 18px 60px rgba(0, 0, 0, .28);
   --text: var(--theme-text-dark, #eef2ff);
   --muted: var(--theme-muted-dark, #8b98ad);
+  --color-background: var(--bg);
+  --color-surface: var(--panel);
+  --color-text: var(--text);
+  --color-text-secondary: var(--muted);
+  --color-border: var(--line);
+  --color-primary: var(--blue);
+  --color-primary-hover: color-mix(in srgb, var(--blue) 85%, black);
+  --color-secondary: var(--blue-bright);
 }
 .app-shell:not(.light-mode) {
   --bg: #0b1120;
